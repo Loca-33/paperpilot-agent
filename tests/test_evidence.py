@@ -1,5 +1,5 @@
 from paperpilot.chunking import build_paper_chunks
-from paperpilot.evidence import verify_evidence
+from paperpilot.evidence import normalize_text, verify_evidence
 from paperpilot.models import EvidenceDraft
 
 
@@ -39,3 +39,10 @@ def test_evidence_verification_distinguishes_exact_fuzzy_and_unverified() -> Non
     assert result[1].chunk_id == chunks[0].chunk_id
     assert result[2].verification_status == "unverified"
     assert all(item.evidence_type == "paper_fact" for item in result)
+
+
+def test_pdf_line_break_hyphenation_and_ligatures_are_normalized() -> None:
+    extracted = "The multi-\nlingual model uses an efﬁcient retriever."
+    expected = "The multilingual model uses an efficient retriever."
+
+    assert normalize_text(extracted) == normalize_text(expected)

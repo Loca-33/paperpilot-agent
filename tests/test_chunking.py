@@ -1,4 +1,8 @@
-from paperpilot.chunking import build_paper_chunks, group_chunks_for_extraction
+from paperpilot.chunking import (
+    build_paper_chunks,
+    build_qa_chunks,
+    group_chunks_for_extraction,
+)
 
 
 def test_section_chunking_preserves_middle_experiment_sections() -> None:
@@ -39,4 +43,30 @@ The compact model performs well.
     assert "learning rate of 0.001" in experiment_text
     assert "Removing the second layer" in experiment_text
     assert was_limited is False
+
+
+def test_qa_chunks_are_smaller_and_do_not_change_analysis_chunks() -> None:
+    paragraphs = "\n\n".join(
+        f"Paragraph {index} explains a different aspect of the proposed model "
+        "and contains enough detail for retrieval."
+        for index in range(90)
+    )
+    paper_text = f"""[PAGE 1]
+Abstract
+This paper studies robust multilingual retrieval.
+
+[PAGE 2]
+Methods
+{paragraphs}
+"""
+
+    analysis_chunks_before = build_paper_chunks(paper_text)
+    qa_chunks = build_qa_chunks(paper_text)
+    analysis_chunks_after = build_paper_chunks(paper_text)
+
+    assert analysis_chunks_before == analysis_chunks_after
+    assert len(qa_chunks) > len(analysis_chunks_before)
+    assert all(chunk.chunk_id.startswith("qa-chunk-") for chunk in qa_chunks)
+    assert max(len(chunk.text) for chunk in qa_chunks) <= 2_450
+    assert {chunk.section for chunk in qa_chunks} >= {"abstract", "method"}
 

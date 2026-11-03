@@ -183,6 +183,106 @@ def build_paper_chunks(
     return chunks
 
 
+def _qa_window_spans(
+    text: str,
+    max_characters: int,
+    overlap_characters: int,
+) -> list[tuple[int, int]]:
+    """Return readable overlapping windows without changing the source text."""
+
+    if len(text) <= max_characters:
+        return [(0, len(text))]
+
+    spans: list[tuple[int, int]] = []
+    start = 0
+    minimum_window = max(300, max_characters // 2)
+    while start < len(text):
+        hard_end = min(len(text), start + max_characters)
+        end = hard_end
+        if hard_end < len(text):
+            lower_bound = start + minimum_window
+            candidates = [
+                text.rfind("\n\n", lower_bound, hard_end),
+                text.rfind("\n", lower_bound, hard_end),
+                text.rfind(". ", lower_bound, hard_end),
+                text.rfind("。", lower_bound, hard_end),
+            ]
+            readable_end = max(candidates)
+            if readable_end > lower_bound:
+                end = readable_end + (2 if text[readable_end : readable_end + 2] == ". " else 1)
+        if end <= start:
+            end = hard_end
+        spans.append((start, end))
+        if end >= len(text):
+            break
+        next_start = max(start + 1, end - overlap_characters)
+        newline = text.find("\n", next_start, min(end, next_start + 160))
+        start = newline + 1 if newline >= 0 else next_start
+    return spans
+
+
+def _page_at_offset(
+    matches: list[re.Match[str]],
+    offset: int,
+    default_page: int,
+) -> int:
+    page = default_page
+    for match in matches:
+        if match.start() > offset:
+            break
+        page = int(match.group(1))
+    return page
+
+
+def build_qa_chunks(
+    text: str,
+    max_chunk_characters: int = 2_400,
+    overlap_characters: int = 280,
+) -> list[PaperChunk]:
+    """Build a fine-grained, overlapping index used only by paper Q&A.
+
+    The original ``build_paper_chunks`` output remains unchanged for the
+    Stage A/B/C analysis pipeline.  Q&A uses smaller windows so paraphrases,
+    individual results, and short evidence passages are easier to retrieve.
+    """
+
+    if max_chunk_characters < 500:
+        raise ValueError("问答分块长度不能小于 500 个字符。")
+    if overlap_characters < 0 or overlap_characters >= max_chunk_characters:
+        raise ValueError("问答分块重叠长度必须大于等于 0 且小于分块长度。")
+
+    source_chunks = build_paper_chunks(text)
+    qa_chunks: list[PaperChunk] = []
+    for source in source_chunks:
+        page_matches = list(_PAGE_PATTERN.finditer(source.text))
+        for start, end in _qa_window_spans(
+            source.text,
+            max_characters=max_chunk_characters,
+            overlap_characters=overlap_characters,
+        ):
+            window = source.text[start:end].strip()
+            if not window:
+                continue
+            page_start = _page_at_offset(page_matches, start, source.page_start)
+            page_end = _page_at_offset(
+                page_matches,
+                max(start, end - 1),
+                page_start,
+            )
+            if not _PAGE_PATTERN.match(window):
+                window = f"[PAGE {page_start}]\n{window}"
+            qa_chunks.append(
+                PaperChunk(
+                    chunk_id=f"qa-chunk-{len(qa_chunks) + 1:04d}",
+                    page_start=page_start,
+                    page_end=page_end,
+                    section=source.section,
+                    text=window,
+                )
+            )
+    return qa_chunks
+
+
 def _select_with_budget(
     chunks: Iterable[PaperChunk],
     budget: int,

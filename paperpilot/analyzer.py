@@ -28,7 +28,10 @@ from .models import (
 
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 ModelT = TypeVar("ModelT", bound=BaseModel)
-MODEL_MAX_OUTPUT_TOKENS = 8192
+MODEL_MAX_OUTPUT_TOKENS = 16_384
+MODEL_RECOVERY_MAX_OUTPUT_TOKENS = 32_768
+PLANNING_EVIDENCE_LIMIT = 40
+MERGED_EVIDENCE_PER_GROUP = 12
 
 
 FACT_SYSTEM_PROMPT = """
@@ -43,6 +46,7 @@ FACT_SYSTEM_PROMPT = """
    chunk_id 必须来自 [CHUNK ...]。
 6. 不得伪造标题、作者、数据集、参数、结果、URL、页码或引用。
 7. 只输出符合 JSON Schema 的 JSON 对象，不要输出 Markdown。
+8. 内容保持精炼且不重复；evidence 只保留最重要的原文依据，quote 使用简短连续原文。
 """.strip()
 
 
@@ -58,6 +62,7 @@ PLANNING_SYSTEM_PROMPT = """
 6. 只有在安全且确定时填写 command；不确定时留空。禁止删除文件、修改系统或下载未知程序。
 7. 用清晰中文解释，论文名、模型名、数据集和指标名保留原文。
 8. 只输出符合 JSON Schema 的 JSON 对象，不要输出 Markdown。
+9. 这是最小复现计划：步骤不超过 8 步，避免复述全部论文事实和证据。
 """.strip()
 
 
@@ -73,6 +78,9 @@ def _call_json_model(
     user_prompt: str,
     output_model: type[ModelT],
     stage_name: str,
+    max_output_tokens: int = MODEL_MAX_OUTPUT_TOKENS,
+    recovery_attempted: bool = False,
+    recovery_callback: Callable[[str], None] | None = None,
 ) -> ModelT:
     response_schema = {
         "type": "json_schema",
@@ -85,7 +93,8 @@ def _call_json_model(
             instructions=system_prompt,
             input=user_prompt,
             text={"format": response_schema},
-            max_output_tokens=MODEL_MAX_OUTPUT_TOKENS,
+            reasoning={"effort": "none"},
+            max_output_tokens=max_output_tokens,
             stream=False,
         )
     except openai.AuthenticationError as exc:
@@ -108,6 +117,35 @@ def _call_json_model(
     except openai.APIError as exc:
         raise RuntimeError("模型 API 暂时不可用，请稍后重试。") from exc
 
+    def recover(reason: str) -> ModelT | None:
+        if recovery_attempted:
+            return None
+        _notify(
+            recovery_callback,
+            f"{stage_name}返回{reason}，正在自动精简并重试一次……",
+        )
+        recovery_prompt = f"""
+{user_prompt}
+
+输出恢复要求：
+上一次输出未形成完整 JSON。请减少重复内容、缩短描述，只保留关键事实，
+并一次性输出完整且符合 JSON Schema 的 JSON 对象。
+""".strip()
+        return _call_json_model(
+            client=client,
+            model=model,
+            system_prompt=system_prompt,
+            user_prompt=recovery_prompt,
+            output_model=output_model,
+            stage_name=stage_name,
+            max_output_tokens=min(
+                max_output_tokens * 2,
+                MODEL_RECOVERY_MAX_OUTPUT_TOKENS,
+            ),
+            recovery_attempted=True,
+            recovery_callback=recovery_callback,
+        )
+
     response_status = getattr(response, "status", None)
     if response_status == "incomplete":
         details = getattr(response, "incomplete_details", None)
@@ -117,9 +155,12 @@ def _call_json_model(
             else getattr(details, "reason", None)
         )
         if reason == "max_output_tokens":
+            recovered = recover("长度截断")
+            if recovered is not None:
+                return recovered
             raise RuntimeError(
                 f"{stage_name}输出达到长度上限（max_output_tokens），"
-                "JSON 可能被截断。请减少读取页数后重试。"
+                "自动恢复后仍未形成完整 JSON。请减少读取页数后重试。"
             )
         if reason == "content_filter":
             raise RuntimeError(
@@ -138,22 +179,31 @@ def _call_json_model(
 
     content = getattr(response, "output_text", None)
     if not isinstance(content, str) or not content.strip():
+        recovered = recover("空内容")
+        if recovered is not None:
+            return recovered
         raise RuntimeError(
-            f"{stage_name}返回空内容（empty_content），请稍后重试。"
+            f"{stage_name}自动恢复后仍返回空内容（empty_content），请稍后重试。"
         )
 
     try:
         payload = json.loads(content)
     except json.JSONDecodeError as exc:
+        recovered = recover("无效 JSON")
+        if recovered is not None:
+            return recovered
         raise RuntimeError(
-            f"{stage_name}返回内容不是有效 JSON（invalid_json），请重试。"
+            f"{stage_name}自动恢复后仍不是有效 JSON（invalid_json），请重试。"
         ) from exc
 
     try:
         return output_model.model_validate(payload)
     except ValidationError as exc:
+        recovered = recover("Schema 校验失败")
+        if recovered is not None:
+            return recovered
         raise RuntimeError(
-            f"{stage_name}返回的 JSON 未通过 Schema 二次校验"
+            f"{stage_name}自动恢复后返回的 JSON 仍未通过 Schema 二次校验"
             "（schema_validation_failed），请重试。"
         ) from exc
 
@@ -192,11 +242,13 @@ def _merge_fact_extractions(
 ) -> PaperFactExtraction:
     all_evidence: list[EvidenceDraft] = []
     for extraction in extractions:
-        all_evidence.extend(extraction.evidence)
+        all_evidence.extend(extraction.evidence[:MERGED_EVIDENCE_PER_GROUP])
 
     merged = PaperFactExtraction(
         title=_first_meaningful([item.title for item in extractions], "未找到"),
-        authors=_unique_strings([author for item in extractions for author in item.authors]),
+        authors=_unique_strings(
+            [author for item in extractions for author in item.authors]
+        )[:30],
         one_sentence_summary=_first_meaningful(
             [item.one_sentence_summary for item in extractions]
         ),
@@ -205,16 +257,22 @@ def _merge_fact_extractions(
         ),
         core_contributions=_unique_strings(
             [value for item in extractions for value in item.core_contributions]
-        ),
+        )[:16],
         method_summary=_longest_meaningful(
             [item.method_summary for item in extractions]
         ),
-        datasets=_unique_strings([value for item in extractions for value in item.datasets]),
-        baselines=_unique_strings([value for item in extractions for value in item.baselines]),
-        metrics=_unique_strings([value for item in extractions for value in item.metrics]),
+        datasets=_unique_strings(
+            [value for item in extractions for value in item.datasets]
+        )[:30],
+        baselines=_unique_strings(
+            [value for item in extractions for value in item.baselines]
+        )[:30],
+        metrics=_unique_strings(
+            [value for item in extractions for value in item.metrics]
+        )[:30],
         experiment_setup=_unique_strings(
             [value for item in extractions for value in item.experiment_setup]
-        ),
+        )[:30],
         code_url=next((item.code_url for item in extractions if item.code_url), None),
         dataset_url=next((item.dataset_url for item in extractions if item.dataset_url), None),
         explicit_missing_information=_unique_strings(
@@ -223,8 +281,8 @@ def _merge_fact_extractions(
                 for item in extractions
                 for value in item.explicit_missing_information
             ]
-        ),
-        evidence=all_evidence,
+        )[:20],
+        evidence=all_evidence[:48],
     )
     return merged
 
@@ -262,7 +320,11 @@ def _planning_prompt(
     missing_information: list[str],
     evidence: list,
 ) -> str:
-    verified_evidence = [item.model_dump() for item in evidence]
+    verified_evidence = [
+        item.model_dump()
+        for item in evidence
+        if item.verification_status in {"verified_exact", "verified_fuzzy"}
+    ][:PLANNING_EVIDENCE_LIMIT]
     facts_payload = facts.model_dump(exclude={"evidence", "explicit_missing_information"})
     return f"""
 用户目标：
@@ -333,6 +395,7 @@ def analyze_paper(
                 user_prompt=_fact_prompt(group_name, group),
                 output_model=PaperFactExtraction,
                 stage_name=f"Stage A · {group_name}",
+                recovery_callback=progress_callback,
             )
         )
     facts = _merge_fact_extractions(fact_extractions)
@@ -349,6 +412,7 @@ def analyze_paper(
         user_prompt=_planning_prompt(user_goal, facts, missing_information, evidence),
         output_model=ReproductionPlan,
         stage_name="Stage C · 复现规划",
+        recovery_callback=progress_callback,
     )
 
     analysis = PaperAnalysis(

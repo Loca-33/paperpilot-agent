@@ -8,7 +8,10 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from paperpilot.analyzer import analyze_paper
+from paperpilot.chunking import build_qa_chunks
+from paperpilot.models import PaperChunk
 from paperpilot.pdf_reader import extract_pdf_text
+from paperpilot.qa import answer_paper_question
 from paperpilot.report import analysis_to_markdown
 from paperpilot.ui import (
     build_export_filename,
@@ -50,6 +53,24 @@ GOAL_PRESETS = {
         "给出分步任务、预计耗时、所需工具、预期产物和验收方式。"
     ),
     "自定义目标": "",
+}
+
+SECTION_LABELS = {
+    "abstract": "摘要",
+    "introduction": "引言",
+    "related_work": "相关工作",
+    "background": "背景与预备知识",
+    "method": "方法",
+    "dataset": "数据集",
+    "experimental_setup": "实验设置",
+    "implementation_details": "实现细节",
+    "experiments": "实验",
+    "results": "实验结果",
+    "ablation": "消融实验",
+    "discussion": "讨论与局限",
+    "conclusion": "结论",
+    "appendix": "附录",
+    "references": "参考文献",
 }
 
 
@@ -129,10 +150,12 @@ if analyze_clicked:
     try:
         with st.status("正在读取论文……", expanded=True) as status:
             extracted = extract_pdf_text(uploaded_file.getvalue(), max_pages=max_pages)
+            qa_index_chunks = build_qa_chunks(extracted.text)
             st.write(
                 f"已读取 {extracted.analyzed_pages}/{extracted.total_pages} 页，"
                 f"提取 {extracted.character_count:,} 个字符，"
-                f"识别 {len(extracted.chunks)} 个章节分块。"
+                f"识别 {len(extracted.chunks)} 个分析分块和 "
+                f"{len(qa_index_chunks)} 个问答分块。"
             )
 
             def update_pipeline_status(message: str) -> None:
@@ -149,9 +172,24 @@ if analyze_clicked:
             for key in list(st.session_state):
                 if key.startswith("repro_done_"):
                     del st.session_state[key]
+            for key in (
+                "paper_qa_question",
+                "paper_qa_section",
+                "paper_qa_top_k",
+            ):
+                st.session_state.pop(key, None)
+            st.session_state["result_tab"] = "论文概览"
             st.session_state["analysis"] = analysis.model_dump()
             st.session_state["was_trimmed"] = was_trimmed
             st.session_state["report"] = analysis_to_markdown(analysis, was_trimmed)
+            st.session_state["paper_text"] = extracted.text
+            st.session_state["paper_chunks"] = [
+                chunk.model_dump() for chunk in extracted.chunks
+            ]
+            st.session_state["paper_qa_chunks"] = [
+                chunk.model_dump() for chunk in qa_index_chunks
+            ]
+            st.session_state["paper_qa_history"] = []
             st.session_state["extraction_summary"] = {
                 "analyzed_pages": extracted.analyzed_pages,
                 "total_pages": extracted.total_pages,
@@ -182,8 +220,11 @@ if "analysis" in st.session_state:
             "部分章节分块超过本次分析预算，系统已优先保留论文概览、方法和实验相关内容。"
         )
 
-    tab_summary, tab_experiment, tab_plan, tab_evidence = st.tabs(
-        ["论文概览", "实验信息", "复现计划", "论文证据"]
+    tab_summary, tab_experiment, tab_plan, tab_evidence, tab_qa = st.tabs(
+        ["论文概览", "实验信息", "复现计划", "论文证据", "论文问答"],
+        default="论文概览",
+        key="result_tab",
+        on_change="rerun",
     )
 
     with tab_summary:
@@ -282,6 +323,180 @@ if "analysis" in st.session_state:
                 st.markdown(f"**第 {item['page']} 页 · {item['claim']}**")
                 render_evidence_metadata(item)
                 st.caption(item["quote"])
+
+    with tab_qa:
+        st.info(
+            "首次分析继续使用原章节 Pipeline；本页单独使用细粒度问答分块、"
+            "BM25、多语言语义匹配、问题意图和 Top-K 混合检索。"
+        )
+        stored_paper_text = st.session_state.get("paper_text", "")
+        stored_chunk_data = st.session_state.get("paper_qa_chunks") or []
+        if not stored_chunk_data and stored_paper_text:
+            rebuilt_qa_chunks = build_qa_chunks(stored_paper_text)
+            stored_chunk_data = [
+                chunk.model_dump() for chunk in rebuilt_qa_chunks
+            ]
+            st.session_state["paper_qa_chunks"] = stored_chunk_data
+        if not stored_chunk_data or not stored_paper_text:
+            st.warning("当前结果缺少问答索引，请重新分析论文后使用此功能。")
+        else:
+            qa_chunks = [
+                PaperChunk.model_validate(item) for item in stored_chunk_data
+            ]
+            detected_sections = sorted(
+                {chunk.section for chunk in qa_chunks if chunk.section}
+            )
+            with st.form("paper_qa_form", clear_on_submit=False):
+                qa_question = st.text_input(
+                    "向论文提问",
+                    placeholder=(
+                        "例如：作者为什么选择这个 loss？"
+                        "Table 3 说明什么？学习率是多少？"
+                    ),
+                    key="paper_qa_question",
+                )
+                section_column, top_k_column = st.columns([1.4, 0.6])
+                with section_column:
+                    selected_section = st.selectbox(
+                        "检索章节",
+                        options=["__all__", *detected_sections],
+                        format_func=lambda value: (
+                            "自动匹配全部章节"
+                            if value == "__all__"
+                            else SECTION_LABELS.get(value, value)
+                        ),
+                        key="paper_qa_section",
+                    )
+                with top_k_column:
+                    selected_top_k = st.select_slider(
+                        "检索分块数",
+                        options=[3, 5, 8],
+                        value=5,
+                        key="paper_qa_top_k",
+                    )
+                ask_clicked = st.form_submit_button(
+                    "检索并回答",
+                    type="primary",
+                    width="stretch",
+                )
+
+            if ask_clicked:
+                qa_status = st.status("正在准备论文问答……", expanded=True)
+                try:
+                    def update_qa_status(message: str) -> None:
+                        qa_status.update(label=message)
+                        with qa_status:
+                            st.write(message)
+
+                    qa_result = answer_paper_question(
+                        question=qa_question,
+                        paper_text=stored_paper_text,
+                        chunks=qa_chunks,
+                        model=model,
+                        section=(
+                            None
+                            if selected_section == "__all__"
+                            else selected_section
+                        ),
+                        top_k=selected_top_k,
+                        analysis_context=data,
+                        progress_callback=update_qa_status,
+                    )
+                    st.session_state.setdefault("paper_qa_history", []).append(
+                        {
+                            "question": qa_question.strip(),
+                            "result": qa_result.model_dump(),
+                        }
+                    )
+                    qa_status.update(
+                        label="回答完成",
+                        state="complete",
+                        expanded=False,
+                    )
+                except (ValueError, RuntimeError) as exc:
+                    qa_status.update(
+                        label="回答失败",
+                        state="error",
+                        expanded=True,
+                    )
+                    st.error(str(exc))
+                except Exception:
+                    qa_status.update(
+                        label="回答失败",
+                        state="error",
+                        expanded=True,
+                    )
+                    st.error("论文问答出现未预期错误，请查看终端日志。")
+                    raise
+
+            qa_history = st.session_state.get("paper_qa_history") or []
+            if not qa_history:
+                st.caption("尚未提问。回答只依据检索到的论文分块。")
+            for history_item in qa_history:
+                result = history_item["result"]
+                with st.container(border=True):
+                    st.markdown(f"**问题：{history_item['question']}**")
+                    st.write(result["answer"])
+                    if result.get("retrieval_notice"):
+                        st.caption(result["retrieval_notice"])
+                    if result.get("question_intents"):
+                        st.caption(
+                            "识别的问题意图："
+                            + "、".join(result["question_intents"])
+                        )
+                    support_status = result.get("support_status")
+                    if support_status == "supported":
+                        st.success("已找到并核验原文证据。")
+                    elif support_status == "needs_review":
+                        st.warning(
+                            "已找到相关论文分块，但引用未完全通过原文匹配，"
+                            "请展开证据人工复核。"
+                        )
+                    else:
+                        st.warning("当前检索范围内没有足够证据回答该问题。")
+
+                    retrieved_chunks = result.get("retrieved_chunks") or []
+                    with st.expander("检索到的分块", expanded=False):
+                        if not retrieved_chunks:
+                            st.info("没有检索到候选分块。")
+                        for reference in retrieved_chunks:
+                            page_range = (
+                                str(reference["page_start"])
+                                if reference["page_start"] == reference["page_end"]
+                                else (
+                                    f"{reference['page_start']}-"
+                                    f"{reference['page_end']}"
+                                )
+                            )
+                            section_name = SECTION_LABELS.get(
+                                reference.get("section"),
+                                reference.get("section") or "首页/前置信息",
+                            )
+                            reasons = "、".join(
+                                reference.get("retrieval_reasons") or []
+                            )
+                            confidence_hint = (
+                                "｜低相关度候选"
+                                if reference.get("low_confidence")
+                                else ""
+                            )
+                            st.markdown(
+                                f"- **{reference['chunk_id']}**｜"
+                                f"第 {page_range} 页｜{section_name}｜"
+                                f"综合相关度 {reference['score']:.3f}｜"
+                                f"{reasons or '候选兜底'}{confidence_hint}"
+                            )
+
+                    with st.expander("回答证据", expanded=False):
+                        answer_evidence = result.get("evidence") or []
+                        if not answer_evidence:
+                            st.info("模型没有返回可核验的原文引用。")
+                        for item in sort_evidence_by_page(answer_evidence):
+                            st.markdown(
+                                f"**第 {item['page']} 页 · {item['claim']}**"
+                            )
+                            render_evidence_metadata(item)
+                            st.caption(item["quote"])
 
     st.subheader("导出报告")
     source_filename = extraction.get("file_name")

@@ -10,7 +10,17 @@ from .models import Evidence, EvidenceDraft, PaperChunk
 
 def normalize_text(text: str) -> str:
     normalized = unicodedata.normalize("NFKC", text)
+    normalized = (
+        normalized.replace("ﬁ", "fi")
+        .replace("ﬂ", "fl")
+        .replace("ﬀ", "ff")
+        .replace("ﬃ", "ffi")
+        .replace("ﬄ", "ffl")
+        .replace("\u00ad", "")
+    )
     normalized = normalized.replace("‐", "-").replace("–", "-").replace("—", "-")
+    # PDF text extraction often splits one word across a visual line break.
+    normalized = re.sub(r"(?<=\w)-\s*\n\s*(?=\w)", "", normalized)
     normalized = re.sub(r"\s+", " ", normalized)
     return normalized.strip().casefold()
 

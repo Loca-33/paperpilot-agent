@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from paperpilot import analyzer
-from paperpilot.models import PaperAnalysis
+from paperpilot.models import PaperAnalysis, PaperFactExtraction
 
 
 def valid_analysis():
@@ -140,6 +140,10 @@ def test_analyze_paper_uses_deepseek_responses_json_schema(monkeypatch):
         request["max_output_tokens"] == analyzer.MODEL_MAX_OUTPUT_TOKENS
         for request in captured["requests"]
     )
+    assert all(
+        request["reasoning"] == {"effort": "none"}
+        for request in captured["requests"]
+    )
     assert all(request["stream"] is False for request in captured["requests"])
     assert "严谨的机器学习论文事实提取器" in captured["requests"][0]["instructions"]
     assert "论文分块" in captured["requests"][0]["input"]
@@ -235,3 +239,61 @@ def test_call_json_model_rejects_invalid_json() -> None:
             output_model=PaperAnalysis,
             stage_name="Test stage",
         )
+
+
+def test_call_json_model_recovers_once_with_higher_limit() -> None:
+    requests = []
+
+    def create_response(**options):
+        requests.append(options)
+        if len(requests) == 1:
+            return SimpleNamespace(
+                status="incomplete",
+                incomplete_details=SimpleNamespace(reason="max_output_tokens"),
+                error=None,
+                output_text="",
+            )
+        return SimpleNamespace(
+            status="completed",
+            incomplete_details=None,
+            error=None,
+            output_text=json.dumps(valid_analysis(), ensure_ascii=False),
+        )
+
+    result = analyzer._call_json_model(
+        client=SimpleNamespace(
+            responses=SimpleNamespace(create=create_response),
+        ),
+        model="deepseek-flash",
+        system_prompt="Return JSON.",
+        user_prompt="Test",
+        output_model=PaperAnalysis,
+        stage_name="Test stage",
+    )
+
+    assert result.title == "Test paper"
+    assert len(requests) == 2
+    assert requests[0]["max_output_tokens"] == 16_384
+    assert requests[1]["max_output_tokens"] == 32_768
+    assert all(request["reasoning"] == {"effort": "none"} for request in requests)
+
+
+def test_merge_fact_extractions_keeps_balanced_evidence() -> None:
+    extractions = []
+    for group_index in range(4):
+        payload = fact_response()
+        payload["evidence"] = [
+            {
+                "page": group_index + 1,
+                "claim": f"Group {group_index} claim {item_index}",
+                "chunk_id": f"chunk-{group_index + 1:03d}",
+                "quote": f"Group {group_index} quote {item_index}",
+            }
+            for item_index in range(20)
+        ]
+        extractions.append(PaperFactExtraction.model_validate(payload))
+
+    merged = analyzer._merge_fact_extractions(extractions)
+
+    assert len(merged.evidence) == 48
+    assert {item.page for item in merged.evidence} == {1, 2, 3, 4}

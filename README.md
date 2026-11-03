@@ -29,7 +29,7 @@ Stage B：核验 quote、page 与 chunk_id
     ↓
 Stage C：基于事实、证据和缺失信息生成最小复现计划
     ↓
-Pydantic 结构校验
+Responses API JSON Schema 约束 + Pydantic 二次校验
     ↓
 Streamlit 展示、可视化与报告导出
 ```
@@ -40,7 +40,7 @@ Stage A 和 Stage C 调用大语言模型；Stage B 在本地完成文本匹配�
 
 - Python 3.11+
 - Streamlit
-- DeepSeek Chat Completions API
+- DeepSeek Responses API（JSON Schema Structured Output）
 - OpenAI-compatible Python SDK
 - PyMuPDF
 - Pydantic

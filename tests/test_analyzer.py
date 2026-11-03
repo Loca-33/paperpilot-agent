@@ -90,28 +90,23 @@ def plan_response():
     }
 
 
-def test_analyze_paper_uses_deepseek_chat_and_validates_json(monkeypatch):
+def test_analyze_paper_uses_deepseek_responses_json_schema(monkeypatch):
     captured = {"requests": []}
 
     class FakeOpenAI:
         def __init__(self, **options):
             captured["client_options"] = options
-            self.chat = SimpleNamespace(
-                completions=SimpleNamespace(create=self.create_completion)
-            )
+            self.responses = SimpleNamespace(create=self.create_response)
 
         @staticmethod
-        def create_completion(**options):
+        def create_response(**options):
             captured["requests"].append(options)
             payload = fact_response() if len(captured["requests"]) == 1 else plan_response()
             return SimpleNamespace(
-                choices=[
-                    SimpleNamespace(
-                        message=SimpleNamespace(
-                            content=json.dumps(payload, ensure_ascii=False)
-                        )
-                    )
-                ]
+                status="completed",
+                incomplete_details=None,
+                error=None,
+                output_text=json.dumps(payload, ensure_ascii=False),
             )
 
     monkeypatch.setattr(analyzer, "OpenAI", FakeOpenAI)
@@ -133,26 +128,33 @@ def test_analyze_paper_uses_deepseek_chat_and_validates_json(monkeypatch):
     assert len(captured["requests"]) == 2
     assert all(request["model"] == "deepseek-flash" for request in captured["requests"])
     assert all(
-        request["response_format"] == {"type": "json_object"}
+        request["text"]["format"]["type"] == "json_schema"
+        for request in captured["requests"]
+    )
+    assert captured["requests"][0]["text"]["format"]["name"] == "PaperFactExtraction"
+    assert captured["requests"][1]["text"]["format"]["name"] == "ReproductionPlan"
+    assert all(
+        "schema" in request["text"]["format"] for request in captured["requests"]
+    )
+    assert all(
+        request["max_output_tokens"] == analyzer.MODEL_MAX_OUTPUT_TOKENS
         for request in captured["requests"]
     )
     assert all(request["stream"] is False for request in captured["requests"])
-    assert "JSON Schema" in captured["requests"][0]["messages"][1]["content"]
-    assert "程序核验后的证据" in captured["requests"][1]["messages"][1]["content"]
+    assert "严谨的机器学习论文事实提取器" in captured["requests"][0]["instructions"]
+    assert "论文分块" in captured["requests"][0]["input"]
+    assert "程序核验后的证据" in captured["requests"][1]["input"]
 
 
 def test_analyze_paper_rejects_invalid_structured_json(monkeypatch):
     class FakeOpenAI:
         def __init__(self, **options):
-            self.chat = SimpleNamespace(
-                completions=SimpleNamespace(
-                    create=lambda **kwargs: SimpleNamespace(
-                        choices=[
-                            SimpleNamespace(
-                                message=SimpleNamespace(content='{"authors":"not-a-list"}')
-                            )
-                        ]
-                    )
+            self.responses = SimpleNamespace(
+                create=lambda **kwargs: SimpleNamespace(
+                    status="completed",
+                    incomplete_details=None,
+                    error=None,
+                    output_text='{"authors":"not-a-list"}',
                 )
             )
 
@@ -162,5 +164,74 @@ def test_analyze_paper_rejects_invalid_structured_json(monkeypatch):
     monkeypatch.setenv("OPENAI_MODEL", "deepseek-flash")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://api.deepseek.com")
 
-    with pytest.raises(RuntimeError, match="JSON 缺少必需字段"):
+    with pytest.raises(RuntimeError, match="schema_validation_failed"):
         analyzer.analyze_paper("[PAGE 1]\nPaper text", "Summarize")
+
+
+def test_call_json_model_rejects_empty_content() -> None:
+    client = SimpleNamespace(
+        responses=SimpleNamespace(
+            create=lambda **kwargs: SimpleNamespace(
+                status="completed",
+                incomplete_details=None,
+                error=None,
+                output_text="   ",
+            )
+        )
+    )
+
+    with pytest.raises(RuntimeError, match="empty_content"):
+        analyzer._call_json_model(
+            client=client,
+            model="deepseek-flash",
+            system_prompt="Return JSON.",
+            user_prompt="Test",
+            output_model=PaperAnalysis,
+            stage_name="Test stage",
+        )
+
+
+def test_call_json_model_reports_length_truncation() -> None:
+    client = SimpleNamespace(
+        responses=SimpleNamespace(
+            create=lambda **kwargs: SimpleNamespace(
+                status="incomplete",
+                incomplete_details=SimpleNamespace(reason="max_output_tokens"),
+                error=None,
+                output_text='{"title":',
+            )
+        )
+    )
+
+    with pytest.raises(RuntimeError, match="max_output_tokens"):
+        analyzer._call_json_model(
+            client=client,
+            model="deepseek-flash",
+            system_prompt="Return JSON.",
+            user_prompt="Test",
+            output_model=PaperAnalysis,
+            stage_name="Test stage",
+        )
+
+
+def test_call_json_model_rejects_invalid_json() -> None:
+    client = SimpleNamespace(
+        responses=SimpleNamespace(
+            create=lambda **kwargs: SimpleNamespace(
+                status="completed",
+                incomplete_details=None,
+                error=None,
+                output_text="not-json",
+            )
+        )
+    )
+
+    with pytest.raises(RuntimeError, match="invalid_json"):
+        analyzer._call_json_model(
+            client=client,
+            model="deepseek-flash",
+            system_prompt="Return JSON.",
+            user_prompt="Test",
+            output_model=PaperAnalysis,
+            stage_name="Test stage",
+        )

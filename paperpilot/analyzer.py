@@ -28,6 +28,7 @@ from .models import (
 
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 ModelT = TypeVar("ModelT", bound=BaseModel)
+MODEL_MAX_OUTPUT_TOKENS = 8192
 
 
 FACT_SYSTEM_PROMPT = """
@@ -73,14 +74,18 @@ def _call_json_model(
     output_model: type[ModelT],
     stage_name: str,
 ) -> ModelT:
+    response_schema = {
+        "type": "json_schema",
+        "name": output_model.__name__,
+        "schema": output_model.model_json_schema(),
+    }
     try:
-        response = client.chat.completions.create(
+        response = client.responses.create(
             model=model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            response_format={"type": "json_object"},
+            instructions=system_prompt,
+            input=user_prompt,
+            text={"format": response_schema},
+            max_output_tokens=MODEL_MAX_OUTPUT_TOKENS,
             stream=False,
         )
     except openai.AuthenticationError as exc:
@@ -95,20 +100,61 @@ def _call_json_model(
         raise RuntimeError("API 返回 404：请核对 DeepSeek API 地址和模型名称。") from exc
     except openai.BadRequestError as exc:
         raise RuntimeError(
-            f"{stage_name}请求被 API 拒绝：请检查模型名称、JSON 输出支持和输入长度。"
+            f"{stage_name}请求被 API 拒绝：请检查模型名称、Responses API、"
+            "JSON Schema 支持和输入长度。"
         ) from exc
     except openai.APIStatusError as exc:
         raise RuntimeError(f"API 服务返回 HTTP {exc.status_code}。") from exc
     except openai.APIError as exc:
         raise RuntimeError("模型 API 暂时不可用，请稍后重试。") from exc
 
-    if not response.choices or not response.choices[0].message.content:
-        raise RuntimeError(f"{stage_name}没有返回 JSON 内容，请稍后重试。")
+    response_status = getattr(response, "status", None)
+    if response_status == "incomplete":
+        details = getattr(response, "incomplete_details", None)
+        reason = (
+            details.get("reason")
+            if isinstance(details, dict)
+            else getattr(details, "reason", None)
+        )
+        if reason == "max_output_tokens":
+            raise RuntimeError(
+                f"{stage_name}输出达到长度上限（max_output_tokens），"
+                "JSON 可能被截断。请减少读取页数后重试。"
+            )
+        if reason == "content_filter":
+            raise RuntimeError(
+                f"{stage_name}输出因内容过滤而未完成，请调整输入后重试。"
+            )
+        raise RuntimeError(f"{stage_name}模型响应未完成，请稍后重试。")
+    if response_status == "failed":
+        error = getattr(response, "error", None)
+        error_code = (
+            error.get("code")
+            if isinstance(error, dict)
+            else getattr(error, "code", None)
+        )
+        code_hint = f"：{error_code}" if error_code else ""
+        raise RuntimeError(f"{stage_name}模型响应失败{code_hint}，请稍后重试。")
+
+    content = getattr(response, "output_text", None)
+    if not isinstance(content, str) or not content.strip():
+        raise RuntimeError(
+            f"{stage_name}返回空内容（empty_content），请稍后重试。"
+        )
+
     try:
-        return output_model.model_validate_json(response.choices[0].message.content)
+        payload = json.loads(content)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(
+            f"{stage_name}返回内容不是有效 JSON（invalid_json），请重试。"
+        ) from exc
+
+    try:
+        return output_model.model_validate(payload)
     except ValidationError as exc:
         raise RuntimeError(
-            f"{stage_name}返回的 JSON 缺少必需字段或格式不正确，请重试。"
+            f"{stage_name}返回的 JSON 未通过 Schema 二次校验"
+            "（schema_validation_failed），请重试。"
         ) from exc
 
 
@@ -200,14 +246,10 @@ def _derive_missing_information(facts: PaperFactExtraction) -> list[str]:
 
 
 def _fact_prompt(group_name: str, chunks: list[PaperChunk]) -> str:
-    schema = json.dumps(PaperFactExtraction.model_json_schema(), ensure_ascii=False)
     return f"""
 当前处理的内容组：{group_name}
 
 请从下列论文分块中提取明确事实。当前只是论文的一部分，不要因为某个字段没有出现就断言整篇论文缺失该信息。
-
-JSON Schema：
-{schema}
 
 论文分块：
 {format_chunks_for_prompt(chunks)}
@@ -220,7 +262,6 @@ def _planning_prompt(
     missing_information: list[str],
     evidence: list,
 ) -> str:
-    schema = json.dumps(ReproductionPlan.model_json_schema(), ensure_ascii=False)
     verified_evidence = [item.model_dump() for item in evidence]
     facts_payload = facts.model_dump(exclude={"evidence", "explicit_missing_information"})
     return f"""
@@ -237,9 +278,6 @@ def _planning_prompt(
 {json.dumps(missing_information, ensure_ascii=False, indent=2)}
 
 请基于以上内容制订最小复现计划。所有时间、难度和硬件信息都必须作为 Agent 估计，而不是论文事实。
-
-JSON Schema：
-{schema}
 """.strip()
 
 

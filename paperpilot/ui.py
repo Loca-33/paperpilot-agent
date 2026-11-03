@@ -2,9 +2,39 @@
 
 from collections import Counter
 from html import escape
+import re
 
 import altair as alt
 import streamlit as st
+
+
+def build_export_filename(
+    source_filename: str | None,
+    export_name: str,
+    extension: str,
+) -> str:
+    """Build a readable, filesystem-safe export name from the uploaded PDF."""
+
+    source_name = (source_filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+    source_stem = re.sub(r"(?i)\.pdf$", "", source_name)
+    safe_stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", source_stem)
+    safe_stem = re.sub(r"\s+", "_", safe_stem)
+    safe_stem = re.sub(r"_+", "_", safe_stem).strip(" ._")
+    safe_stem = safe_stem[:80].rstrip(" ._") or "paper"
+    safe_extension = extension.lstrip(".")
+    return f"{safe_stem}_paperpilot_{export_name}.{safe_extension}"
+
+
+def sort_evidence_by_page(evidence: list[dict]) -> list[dict]:
+    """Return evidence in ascending PDF page order, preserving ties."""
+
+    def page_key(item: dict) -> tuple[int, int]:
+        try:
+            return (0, int(item.get("page")))
+        except (TypeError, ValueError):
+            return (1, 0)
+
+    return sorted(evidence, key=page_key)
 
 
 def inject_styles() -> None:
@@ -356,7 +386,12 @@ def render_evidence_chart(evidence: list[dict]) -> None:
         alt.Chart(alt.Data(values=records))
         .mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
         .encode(
-            x=alt.X("页码:O", title="PDF 页码", sort="ascending"),
+            x=alt.X(
+                "页码:O",
+                title="PDF 页码",
+                sort="ascending",
+                axis=alt.Axis(labelAngle=0),
+            ),
             y=alt.Y("证据数:Q", title="证据条数", axis=alt.Axis(tickMinStep=1)),
             color=alt.Color(
                 "核验状态:N",

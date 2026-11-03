@@ -11,6 +11,7 @@ from paperpilot.analyzer import analyze_paper
 from paperpilot.pdf_reader import extract_pdf_text
 from paperpilot.report import analysis_to_markdown
 from paperpilot.ui import (
+    build_export_filename,
     inject_styles,
     render_evidence_chart,
     render_evidence_metadata,
@@ -19,6 +20,7 @@ from paperpilot.ui import (
     render_result_header,
     render_step_metadata,
     render_workflow_steps,
+    sort_evidence_by_page,
 )
 
 
@@ -275,19 +277,20 @@ if "analysis" in st.session_state:
     with tab_evidence:
         render_evidence_chart(data["evidence"])
         st.subheader("证据详情")
-        for item in data["evidence"]:
+        for item in sort_evidence_by_page(data["evidence"]):
             with st.container(border=True):
                 st.markdown(f"**第 {item['page']} 页 · {item['claim']}**")
                 render_evidence_metadata(item)
                 st.caption(item["quote"])
 
     st.subheader("导出报告")
+    source_filename = extraction.get("file_name")
     download_markdown, download_json = st.columns(2)
     with download_markdown:
         st.download_button(
             "下载 Markdown 报告",
             data=report.encode("utf-8"),
-            file_name="paperpilot_report.md",
+            file_name=build_export_filename(source_filename, "report", "md"),
             mime="text/markdown; charset=utf-8",
             width="stretch",
         )
@@ -295,7 +298,7 @@ if "analysis" in st.session_state:
         st.download_button(
             "下载 JSON 数据",
             data=json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8"),
-            file_name="paperpilot_analysis.json",
+            file_name=build_export_filename(source_filename, "analysis", "json"),
             mime="application/json",
             width="stretch",
         )

@@ -1,6 +1,6 @@
 # PaperPilot
 
-PaperPilot 是一个面向学术论文阅读与实验复现规划的 AI Agent。系统从 PDF 中提取带页码文本，按章节组织论文内容，并通过“事实提取—证据核验—复现规划”三阶段流程生成结构化分析报告。
+PaperPilot 是一个面向学术论文阅读与实验复现规划的 AI Agent。系统从 PDF 中提取带页码文本，按章节组织论文内容，并通过 LangGraph 驱动的多节点论文分析工作流生成结构化报告。
 
 项目重点关注结果的可追溯性：论文事实与 Agent 推断分开展示，关键结论附带页码、原文引用、文本分块编号及核验状态，便于使用者回到原文检查。
 
@@ -10,6 +10,7 @@ PaperPilot 是一个面向学术论文阅读与实验复现规划的 AI Agent。
 - **结构化论文分析**：提取研究问题、核心贡献、方法、数据集、评价指标、对比方法和实验设置。
 - **证据核验**：程序化检查引用文本与对应 PDF 页面，标记为精确匹配、模糊匹配或未核验。
 - **最小复现规划**：结合已提取事实、核验证据和缺失信息，生成目标、步骤、命令、预计耗时、风险、验收方式及最小交付物。
+- **有界恢复工作流**：证据核验失败时最多重试一次证据提取，质量检查失败时最多执行一次确定性修复，避免无限循环和无上限 API 调用。
 - **论文自由问答**：使用细粒度重叠分块、增强 BM25、本地多语言语义匹配、通用问题路由和 Top-K 混合检索回答后续问题，并核验回答引用。
 - **事实与建议分离**：明确区分论文原文事实、外部信息和 Agent 推断，降低将生成内容误认为原文结论的风险。
 - **可视化展示**：展示结构化信息数量、证据页码分布和核验状态。
@@ -20,22 +21,30 @@ PaperPilot 是一个面向学术论文阅读与实验复现规划的 AI Agent。
 ```text
 上传 PDF
     ↓
-PyMuPDF 按页提取文本
+parse_node：校验按页提取的论文文本
     ↓
-章节检测、PaperChunk 分块与内容分组
+chunk_node：章节检测、PaperChunk 分块与内容预算
     ↓
-Stage A：按论文概览、方法、实验等分组提取事实
+metadata_node → method_node → experiment_node
     ↓
-Stage B：核验 quote、page 与 chunk_id
+merge_node：合并结构化论文事实
     ↓
-Stage C：基于事实、证据和缺失信息生成最小复现计划
+evidence_verify_node：核验 quote、page 与 chunk_id
+    ├─ 失败且未重试 → retry_extraction_node → 再次核验
+    └─ 通过或已达重试上限
     ↓
-Responses API JSON Schema 约束 + Pydantic 二次校验
+reproduction_plan_node：生成最小复现计划
+    ↓
+quality_check_node
+    ├─ 不通过且未修复 → repair_node → 再次检查
+    └─ 通过或已达修复上限
+    ↓
+report_node：组装结构化结果
     ↓
 Streamlit 展示、可视化与报告导出
 ```
 
-Stage A 和 Stage C 调用大语言模型；Stage B 在本地完成文本匹配与证据状态判定。
+各节点代表离散任务，不代表多个独立 Agent。当前没有实现 Research Agent、Reproduction Agent 或 Reviewer Agent。工作流使用内存检查点保存节点状态；模型输出继续经过 JSON Schema 和 Pydantic 双重校验。
 
 论文自由问答与首次分析相互独立：
 
@@ -61,6 +70,7 @@ BM25 + 本地多语言向量语义匹配 + 章节先验
 
 - Python 3.11+
 - Streamlit
+- LangGraph
 - DeepSeek Responses API（JSON Schema Structured Output）
 - OpenAI-compatible Python SDK
 - PyMuPDF
@@ -75,7 +85,7 @@ BM25 + 本地多语言向量语义匹配 + 章节先验
 paperpilot-agent/
 ├── app.py                    # Streamlit 应用入口
 ├── paperpilot/
-│   ├── analyzer.py           # 三阶段分析流程与 API 调用
+│   ├── analyzer.py           # 模型调用、结构化输出与稳定入口
 │   ├── chunking.py           # 章节识别、文本分块和内容预算
 │   ├── evidence.py           # 引用与页码核验
 │   ├── models.py             # Pydantic 数据模型
@@ -84,7 +94,8 @@ paperpilot-agent/
 │   ├── semantic.py           # 本地多语言向量与缓存
 │   ├── report.py             # Markdown 报告生成
 │   ├── retrieval.py          # BM25、语义分数、意图与融合排序
-│   └── ui.py                 # 页面组件与可视化图表
+│   ├── ui.py                 # 页面组件与可视化图表
+│   └── workflow.py           # LangGraph 节点、条件分支、检查点与恢复
 ├── tests/                    # 本地自动化测试
 ├── .streamlit/config.toml    # Streamlit 配置
 ├── .env.example              # 环境变量示例

@@ -1,4 +1,4 @@
-"""Three-stage paper analysis: fact extraction, verification, and planning."""
+"""Structured model calls and the stable paper-analysis entry point."""
 
 import json
 import os
@@ -11,18 +11,12 @@ from dotenv import load_dotenv
 from openai import OpenAI
 from pydantic import BaseModel, ValidationError
 
-from .chunking import (
-    build_paper_chunks,
-    format_chunks_for_prompt,
-    group_chunks_for_extraction,
-)
-from .evidence import verify_evidence
+from .chunking import format_chunks_for_prompt
 from .models import (
     EvidenceDraft,
     PaperAnalysis,
     PaperChunk,
     PaperFactExtraction,
-    ReproductionPlan,
 )
 
 
@@ -351,7 +345,7 @@ def analyze_paper(
     chunks: list[PaperChunk] | tuple[PaperChunk, ...] | None = None,
     progress_callback: Callable[[str], None] | None = None,
 ) -> tuple[PaperAnalysis, bool]:
-    """Run Stage A facts, Stage B verification, and Stage C planning."""
+    """Run the LangGraph analysis workflow behind the stable public API."""
 
     load_dotenv(ENV_PATH, override=True)
     selected_key = api_key or os.getenv("OPENAI_API_KEY")
@@ -371,72 +365,15 @@ def analyze_paper(
     if selected_base_url:
         client_options["base_url"] = selected_base_url.rstrip("/")
     client = OpenAI(**client_options)
+    # Imported lazily so low-level JSON helpers remain independently testable
+    # and the public analyze_paper signature stays unchanged.
+    from .workflow import run_analysis_workflow
 
-    paper_chunks = list(chunks) if chunks is not None else build_paper_chunks(paper_text)
-    if not paper_chunks:
-        raise ValueError("论文没有生成可分析的文本分块。")
-
-    grouped_chunks, was_limited = group_chunks_for_extraction(paper_chunks)
-    if not grouped_chunks:
-        raise ValueError("论文没有可用于事实提取的文本分块。")
-
-    _notify(progress_callback, "Stage A：正在按章节提取论文事实……")
-    fact_extractions: list[PaperFactExtraction] = []
-    for index, (group_name, group) in enumerate(grouped_chunks, start=1):
-        _notify(
-            progress_callback,
-            f"Stage A：正在处理 {group_name}（{index}/{len(grouped_chunks)}）……",
-        )
-        fact_extractions.append(
-            _call_json_model(
-                client=client,
-                model=selected_model,
-                system_prompt=FACT_SYSTEM_PROMPT,
-                user_prompt=_fact_prompt(group_name, group),
-                output_model=PaperFactExtraction,
-                stage_name=f"Stage A · {group_name}",
-                recovery_callback=progress_callback,
-            )
-        )
-    facts = _merge_fact_extractions(fact_extractions)
-    missing_information = _derive_missing_information(facts)
-
-    _notify(progress_callback, "Stage B：正在核验引用与页码……")
-    evidence = verify_evidence(facts.evidence, paper_text, paper_chunks)
-
-    _notify(progress_callback, "Stage C：正在生成最小复现计划……")
-    plan = _call_json_model(
+    return run_analysis_workflow(
         client=client,
         model=selected_model,
-        system_prompt=PLANNING_SYSTEM_PROMPT,
-        user_prompt=_planning_prompt(user_goal, facts, missing_information, evidence),
-        output_model=ReproductionPlan,
-        stage_name="Stage C · 复现规划",
-        recovery_callback=progress_callback,
+        paper_text=paper_text,
+        user_goal=user_goal,
+        chunks=chunks,
+        progress_callback=progress_callback,
     )
-
-    analysis = PaperAnalysis(
-        title=facts.title,
-        authors=facts.authors,
-        one_sentence_summary=facts.one_sentence_summary or facts.research_problem,
-        research_problem=facts.research_problem or "未找到",
-        core_contributions=facts.core_contributions,
-        method_summary=facts.method_summary or "未找到",
-        datasets=facts.datasets,
-        baselines=facts.baselines,
-        metrics=facts.metrics,
-        experiment_setup=facts.experiment_setup,
-        code_url=facts.code_url,
-        dataset_url=facts.dataset_url,
-        missing_information=missing_information,
-        reproduction_goal=plan.reproduction_goal,
-        reproduction_steps=plan.reproduction_steps,
-        risks=plan.risks,
-        estimated_difficulty=plan.estimated_difficulty,
-        estimated_duration=plan.estimated_duration,
-        hardware_requirements=plan.hardware_requirements,
-        minimum_deliverables=plan.minimum_deliverables,
-        evidence=evidence,
-    )
-    _notify(progress_callback, "分析与证据核验完成。")
-    return analysis, was_limited

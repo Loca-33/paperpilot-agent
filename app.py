@@ -326,7 +326,7 @@ if "analysis" in st.session_state:
 
     with tab_qa:
         st.info(
-            "首次分析继续使用原章节 Pipeline；本页单独使用细粒度问答分块、"
+            "首次分析使用 LangGraph 多节点工作流；本页单独使用细粒度问答分块、"
             "BM25、多语言语义匹配、问题意图和 Top-K 混合检索。"
         )
         stored_paper_text = st.session_state.get("paper_text", "")

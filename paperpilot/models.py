@@ -111,6 +111,12 @@ class PaperFactExtraction(BaseModel):
     evidence: list[EvidenceDraft] = Field(default_factory=list, max_length=48)
 
 
+class EvidenceRepairResult(BaseModel):
+    """Corrected source quotations returned after evidence verification fails."""
+
+    evidence: list[EvidenceDraft] = Field(default_factory=list, max_length=48)
+
+
 class ReproductionPlan(BaseModel):
     """Stage C output: advice based on extracted and verified facts."""
 

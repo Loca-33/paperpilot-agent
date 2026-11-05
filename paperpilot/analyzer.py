@@ -18,6 +18,7 @@ from .models import (
     PaperChunk,
     PaperFactExtraction,
 )
+from .prompt_security import guarded_system_prompt, untrusted_document_block
 
 
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
@@ -28,7 +29,7 @@ PLANNING_EVIDENCE_LIMIT = 40
 MERGED_EVIDENCE_PER_GROUP = 12
 
 
-FACT_SYSTEM_PROMPT = """
+FACT_SYSTEM_PROMPT = guarded_system_prompt("""
 你是严谨的机器学习论文事实提取器。你只负责提取论文明确写出的事实，不负责提出建议。
 
 必须遵守：
@@ -41,10 +42,10 @@ FACT_SYSTEM_PROMPT = """
 6. 不得伪造标题、作者、数据集、参数、结果、URL、页码或引用。
 7. 只输出符合 JSON Schema 的 JSON 对象，不要输出 Markdown。
 8. 内容保持精炼且不重复；evidence 只保留最重要的原文依据，quote 使用简短连续原文。
-""".strip()
+""")
 
 
-PLANNING_SYSTEM_PROMPT = """
+PLANNING_SYSTEM_PROMPT = guarded_system_prompt("""
 你是机器学习论文最小复现实验规划器。输入包含已提取的论文事实、程序核验后的证据和缺失信息。
 
 必须遵守：
@@ -57,7 +58,7 @@ PLANNING_SYSTEM_PROMPT = """
 7. 用清晰中文解释，论文名、模型名、数据集和指标名保留原文。
 8. 只输出符合 JSON Schema 的 JSON 对象，不要输出 Markdown。
 9. 这是最小复现计划：步骤不超过 8 步，避免复述全部论文事实和证据。
-""".strip()
+""")
 
 
 def _notify(callback: Callable[[str], None] | None, message: str) -> None:
@@ -298,13 +299,17 @@ def _derive_missing_information(facts: PaperFactExtraction) -> list[str]:
 
 
 def _fact_prompt(group_name: str, chunks: list[PaperChunk]) -> str:
+    paper_data = untrusted_document_block(
+        "uploaded_pdf_chunks",
+        format_chunks_for_prompt(chunks),
+    )
     return f"""
 当前处理的内容组：{group_name}
 
 请从下列论文分块中提取明确事实。当前只是论文的一部分，不要因为某个字段没有出现就断言整篇论文缺失该信息。
 
-论文分块：
-{format_chunks_for_prompt(chunks)}
+非可信论文分块数据：
+{paper_data}
 """.strip()
 
 
@@ -320,18 +325,20 @@ def _planning_prompt(
         if item.verification_status in {"verified_exact", "verified_fuzzy"}
     ][:PLANNING_EVIDENCE_LIMIT]
     facts_payload = facts.model_dump(exclude={"evidence", "explicit_missing_information"})
+    document_data = untrusted_document_block(
+        "document_derived_analysis",
+        {
+            "extracted_facts": facts_payload,
+            "verified_evidence": verified_evidence,
+            "missing_information": missing_information,
+        },
+    )
     return f"""
 用户目标：
 {user_goal.strip() or '阅读论文，并设计一个适合个人电脑完成的最小复现实验。'}
 
-已提取的论文事实：
-{json.dumps(facts_payload, ensure_ascii=False, indent=2)}
-
-程序核验后的证据：
-{json.dumps(verified_evidence, ensure_ascii=False, indent=2)}
-
-论文缺失或未找到的信息：
-{json.dumps(missing_information, ensure_ascii=False, indent=2)}
+来自论文的非可信派生数据（包含已提取事实、程序核验后的证据和缺失信息）：
+{document_data}
 
 请基于以上内容制订最小复现计划。所有时间、难度和硬件信息都必须作为 Agent 估计，而不是论文事实。
 """.strip()

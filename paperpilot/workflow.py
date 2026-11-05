@@ -1,6 +1,5 @@
 """LangGraph workflow for paper analysis, recovery, and quality control."""
 
-import json
 import uuid
 from collections.abc import Callable
 from typing import TypedDict
@@ -20,6 +19,7 @@ from .models import (
     PaperFactExtraction,
     ReproductionPlan,
 )
+from .prompt_security import guarded_system_prompt, untrusted_document_block
 
 
 EVIDENCE_RETRY_LIMIT = 1
@@ -27,7 +27,7 @@ QUALITY_REPAIR_LIMIT = 1
 EVIDENCE_RETRY_CONTEXT_CHARACTERS = 48_000
 
 
-EVIDENCE_RETRY_SYSTEM_PROMPT = """
+EVIDENCE_RETRY_SYSTEM_PROMPT = guarded_system_prompt("""
 你是论文证据引用修复器。输入包含已经提取的论文事实，以及带页码和分块编号的论文原文。
 
 必须遵守：
@@ -37,7 +37,7 @@ EVIDENCE_RETRY_SYSTEM_PROMPT = """
 4. 只为能够由当前论文分块直接支持的关键事实提供证据；无法支持时不要伪造。
 5. 避免重复引用，最多返回 24 条最重要证据。
 6. 只输出符合 JSON Schema 的 JSON 对象，不要输出 Markdown。
-""".strip()
+""")
 
 
 class AnalysisWorkflowState(TypedDict, total=False):
@@ -104,12 +104,16 @@ def _evidence_retry_prompt(
     facts_payload = facts.model_dump(
         exclude={"evidence", "explicit_missing_information"}
     )
+    document_data = untrusted_document_block(
+        "evidence_repair_context",
+        {
+            "extracted_paper_facts": facts_payload,
+            "paper_chunks": format_chunks_for_prompt(chunks),
+        },
+    )
     return f"""
-需要修复证据的论文事实：
-{json.dumps(facts_payload, ensure_ascii=False, indent=2)}
-
-论文原文分块：
-{format_chunks_for_prompt(chunks)}
+需要修复证据的非可信论文数据：
+{document_data}
 
 请为上述事实重新定位可逐字核验的关键原文引用。
 """.strip()

@@ -13,6 +13,7 @@ from paperpilot.models import PaperChunk
 from paperpilot.pdf_reader import extract_pdf_text
 from paperpilot.qa import answer_paper_question
 from paperpilot.report import analysis_to_markdown
+from paperpilot.workspace_generator import build_reproduction_workspace
 from paperpilot.ui import (
     build_export_filename,
     inject_styles,
@@ -209,6 +210,7 @@ if "analysis" in st.session_state:
     data = st.session_state["analysis"]
     report = st.session_state["report"]
     extraction = st.session_state.get("extraction_summary", {})
+    source_filename = extraction.get("file_name")
     analyzed_pages = extraction.get("analyzed_pages", 0)
     total_pages = extraction.get("total_pages", analyzed_pages)
 
@@ -314,6 +316,31 @@ if "analysis" in st.session_state:
             with st.container(border=True):
                 st.subheader("最小交付物")
                 st.write(data["minimum_deliverables"] or ["未生成"])
+
+        st.subheader("创建最小复现工程")
+        st.caption(
+            "根据当前分析结果生成可审查的工程骨架，不调用 API、不安装依赖、"
+            "不运行论文代码。模型建议命令只作为 JSON 数据保存。"
+        )
+        reproduction_workspace = build_reproduction_workspace(
+            data,
+            source_filename,
+        )
+        st.download_button(
+            "创建并下载最小复现工程（ZIP）",
+            data=reproduction_workspace,
+            file_name=build_export_filename(
+                source_filename,
+                "reproduction_workspace",
+                "zip",
+            ),
+            mime="application/zip",
+            width="stretch",
+        )
+        st.warning(
+            "下载内容是待完善的源码模板。请先核对配置、依赖、外部链接和所有命令，"
+            "补齐数据与模型适配器后再手动运行。"
+        )
 
     with tab_evidence:
         render_evidence_chart(data["evidence"])
@@ -499,7 +526,6 @@ if "analysis" in st.session_state:
                             st.caption(item["quote"])
 
     st.subheader("导出报告")
-    source_filename = extraction.get("file_name")
     download_markdown, download_json = st.columns(2)
     with download_markdown:
         st.download_button(

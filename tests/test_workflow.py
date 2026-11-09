@@ -62,7 +62,19 @@ class FakeClient:
 
     def create_response(self, **options):
         self.requests.append(options)
-        payload = self.payloads.pop(0)
+        schema_name = options["text"]["format"]["name"]
+        if schema_name == "ClaimSupportVerification":
+            payload = {
+                "decisions": [
+                    {
+                        "evidence_id": "EV-001",
+                        "claim_support_status": "supported",
+                        "rationale": "The quote directly supports the claim.",
+                    }
+                ]
+            }
+        else:
+            payload = self.payloads.pop(0)
         return SimpleNamespace(
             status="completed",
             incomplete_details=None,
@@ -109,7 +121,9 @@ def test_graph_contains_recommended_task_nodes_and_checkpoint() -> None:
     assert was_limited is False
     assert snapshot.values["analysis"]["title"] == "Test paper"
     assert snapshot.next == ()
-    assert len(client.requests) == 2
+    assert len(client.requests) == 3
+    assert client.requests[1]["text"]["format"]["name"] == "ClaimSupportVerification"
+    assert client.requests[2]["text"]["format"]["name"] == "ReproductionPlan"
     assert any("quality_check_node：质量检查通过" in event for event in events)
 
 
@@ -143,7 +157,7 @@ def test_failed_evidence_routes_to_one_retry_then_verifies() -> None:
         user_goal="Summarize",
     )
 
-    assert len(client.requests) == 3
+    assert len(client.requests) == 4
     assert analysis.evidence[0].verification_status == "verified_exact"
     assert sum("retry_extraction_node" in event for event in events) == 1
     assert client.requests[1]["text"]["format"]["name"] == "EvidenceRepairResult"
@@ -163,7 +177,7 @@ def test_quality_failure_routes_to_deterministic_repair_once() -> None:
         user_goal="Summarize",
     )
 
-    assert len(client.requests) == 2
+    assert len(client.requests) == 3
     assert analysis.reproduction_steps[0].order == 1
     assert sum("repair_node" in event for event in events) == 1
     assert events[-1] == "LangGraph 论文分析工作流完成。"

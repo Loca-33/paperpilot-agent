@@ -473,11 +473,13 @@ if "analysis" in st.session_state:
                         )
                     support_status = result.get("support_status")
                     if support_status == "supported":
-                        st.success("已找到并核验原文证据。")
+                        st.success(
+                            "引用已在原文中找到，且当前回答所用结论通过语义支持核验。"
+                        )
                     elif support_status == "needs_review":
                         st.warning(
-                            "已找到相关论文分块，但引用未完全通过原文匹配，"
-                            "请展开证据人工复核。"
+                            "已找到相关论文分块，但来源匹配或结论支持未全部通过，"
+                            "请展开证据查看两阶段核验结果。"
                         )
                     else:
                         st.warning("当前检索范围内没有足够证据回答该问题。")

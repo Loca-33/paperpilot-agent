@@ -32,7 +32,16 @@ def test_analysis_to_markdown_contains_key_sections() -> None:
         estimated_duration="1 天",
         hardware_requirements="普通电脑",
         minimum_deliverables=["README"],
-        evidence=[Evidence(page=1, claim="使用数据集 A", quote="Dataset A")],
+        evidence=[
+            Evidence(
+                page=1,
+                claim="使用数据集 A",
+                quote="Dataset A",
+                source_match_status="exact",
+                claim_support_status="supported",
+                claim_support_reason="原文直接说明该数据集。",
+            )
+        ],
     )
 
     report = analysis_to_markdown(analysis)
@@ -42,3 +51,6 @@ def test_analysis_to_markdown_contains_key_sections() -> None:
     assert "预计耗时：30 分钟" in report
     assert "python prepare.py" in report
     assert "第 1 页" in report
+    assert "来源匹配：精确匹配" in report
+    assert "结论支持：支持" in report
+    assert "原文直接说明该数据集" in report

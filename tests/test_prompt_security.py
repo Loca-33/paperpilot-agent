@@ -1,7 +1,7 @@
 import json
 
-from paperpilot import analyzer, qa, workflow
-from paperpilot.models import PaperChunk, PaperFactExtraction
+from paperpilot import analyzer, evidence, qa, workflow
+from paperpilot.models import Evidence, PaperChunk, PaperFactExtraction
 from paperpilot.prompt_security import (
     SECURITY_POLICY_MARKER,
     guarded_system_prompt,
@@ -41,6 +41,7 @@ def test_every_document_model_prompt_uses_shared_security_policy() -> None:
         analyzer.PLANNING_SYSTEM_PROMPT,
         qa.QA_SYSTEM_PROMPT,
         workflow.EVIDENCE_RETRY_SYSTEM_PROMPT,
+        evidence.CLAIM_SUPPORT_SYSTEM_PROMPT,
     )
 
     assert all(SECURITY_POLICY_MARKER in prompt for prompt in prompts)
@@ -64,6 +65,17 @@ def test_all_pdf_prompt_builders_isolate_injection_text(monkeypatch) -> None:
         analyzer._planning_prompt("Summarize", facts, [], []),
         qa._question_prompt("论文讲了什么？", [chunk]),
         workflow._evidence_retry_prompt(facts, [chunk]),
+        evidence._claim_support_prompt(
+            [
+                Evidence(
+                    id="EV-001",
+                    page=1,
+                    claim=INJECTION_TEXT,
+                    quote=INJECTION_TEXT,
+                    source_match_status="exact",
+                )
+            ]
+        ),
     )
 
     for prompt in prompts:

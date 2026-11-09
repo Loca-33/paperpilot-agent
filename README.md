@@ -8,7 +8,7 @@ PaperPilot 是一个面向学术论文阅读与实验复现规划的 AI Agent。
 
 - **章节感知解析**：识别摘要、引言、方法、实验、消融、结论和附录等常见章节，并生成带页码的文本分块。
 - **结构化论文分析**：提取研究问题、核心贡献、方法、数据集、评价指标、对比方法和实验设置。
-- **证据核验**：程序化检查引用文本与对应 PDF 页面，标记为精确匹配、模糊匹配或未核验。
+- **两阶段证据核验**：先确定性检查 quote 与 PDF 页面的来源匹配，再独立判断 claim 是否由 quote 语义支持，区分 `exact/fuzzy/not_found` 与 `supported/partial/unsupported/uncertain`。
 - **最小复现规划**：结合已提取事实、核验证据和缺失信息，生成目标、步骤、命令、预计耗时、风险、验收方式及最小交付物。
 - **复现工程生成**：把当前计划导出为独立 ZIP 工程骨架，包含配置、数据与模型适配器、训练和评估入口、人工运行脚本及结构化计划；只生成文件，不执行代码。
 - **有界恢复工作流**：证据核验失败时最多重试一次证据提取，质量检查失败时最多执行一次确定性修复，避免无限循环和无上限 API 调用。
@@ -31,7 +31,9 @@ metadata_node → method_node → experiment_node
     ↓
 merge_node：合并结构化论文事实
     ↓
-evidence_verify_node：核验 quote、page 与 chunk_id
+evidence_verify_node：两阶段证据核验
+    ├─ Stage 1：quote → PDF page → exact/fuzzy/not_found
+    └─ Stage 2：claim + quote → supported/partial/unsupported/uncertain
     ├─ 失败且未重试 → retry_extraction_node → 再次核验
     └─ 通过或已达重试上限
     ↓
@@ -89,7 +91,7 @@ paperpilot-agent/
 ├── paperpilot/
 │   ├── analyzer.py           # 模型调用、结构化输出与稳定入口
 │   ├── chunking.py           # 章节识别、文本分块和内容预算
-│   ├── evidence.py           # 引用与页码核验
+│   ├── evidence.py           # 来源匹配与结论支持两阶段核验
 │   ├── models.py             # Pydantic 数据模型
 │   ├── pdf_reader.py         # PDF 文本提取
 │   ├── prompt_security.py    # 非可信文档边界与 Prompt Injection 防护
@@ -239,7 +241,9 @@ http://localhost:8505
 - 原文引用
 - 文本分块编号
 - 证据来源类型
-- 精确匹配、模糊匹配或未核验状态
+- 来源匹配：精确匹配、模糊匹配或未找到
+- 结论支持：支持、部分支持、不支持或待复核
+- 语义核验说明
 
 ### 论文问答
 
@@ -268,7 +272,8 @@ python -m pytest -q
 - 生成的复现工程默认保留未实现的数据集和模型适配器，必须经人工核对与补充后才能运行。
 - 当前版本不包含 OCR，扫描版 PDF 可能无法正确提取文字。
 - 复杂双栏排版、公式和表格可能出现阅读顺序或文本提取误差。
-- 模糊匹配、未核验证据及 Agent 建议需要人工检查。
+- 来源模糊匹配、结论部分支持/不支持/待复核及 Agent 建议需要人工检查。
+- 结论支持核验是基于 claim 与 quote 的模型辅助判断，不等同于数学证明或实验复现；模型不可用时系统保守标记为待复核。
 - 本地语义模型首次下载和首次建立论文向量索引会比后续提问更慢。
 - 分析过程通常包含多次 API 调用，耗时和费用取决于论文长度、分块数量、模型及服务商计费规则。
 

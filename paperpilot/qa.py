@@ -11,7 +11,7 @@ from openai import OpenAI
 
 from .analyzer import ENV_PATH, _call_json_model
 from .chunking import format_chunks_for_prompt, split_page_texts
-from .evidence import normalize_text, verify_evidence
+from .evidence import normalize_text, verify_claim_support, verify_source_evidence
 from .models import (
     EvidenceDraft,
     PaperChunk,
@@ -383,14 +383,42 @@ def answer_paper_question(
         paper_text,
         selected_chunks,
     )
-    evidence = verify_evidence(repaired_drafts, paper_text, selected_chunks)
-    has_verified_support = any(
-        item.verification_status in {"verified_exact", "verified_fuzzy"}
+    source_evidence = verify_source_evidence(
+        repaired_drafts,
+        paper_text,
+        selected_chunks,
+    )
+    evidence = verify_claim_support(
+        source_evidence,
+        client=selected_client,
+        model=selected_model,
+        progress_callback=progress_callback,
+    )
+    source_grounded = [
+        item
+        for item in evidence
+        if item.source_match_status in {"exact", "fuzzy"}
+    ]
+    all_claims_supported = bool(source_grounded) and all(
+        item.claim_support_status == "supported"
+        for item in source_grounded
+    )
+    has_partial_or_supported_claim = any(
+        item.claim_support_status in {"supported", "partial"}
+        for item in source_grounded
+    )
+    has_source_match = any(
+        item.source_match_status in {"exact", "fuzzy"}
         for item in evidence
     )
-    if has_verified_support:
+    if all_claims_supported:
         support_status = "supported"
-    elif evidence or not draft.insufficient_information:
+    elif (
+        has_partial_or_supported_claim
+        or has_source_match
+        or evidence
+        or not draft.insufficient_information
+    ):
         support_status = "needs_review"
     else:
         support_status = "insufficient"

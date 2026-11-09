@@ -10,7 +10,7 @@ from openai import OpenAI
 
 from . import analyzer
 from .chunking import build_paper_chunks, format_chunks_for_prompt, group_chunks_for_extraction
-from .evidence import verify_evidence
+from .evidence import verify_claim_support, verify_source_evidence
 from .models import (
     Evidence,
     EvidenceRepairResult,
@@ -138,14 +138,20 @@ def _quality_issues(
     if not plan.minimum_deliverables:
         issues.append("最小交付物为空")
 
-    verified_count = sum(
-        item.verification_status in {"verified_exact", "verified_fuzzy"}
+    source_verified_count = sum(
+        item.source_match_status in {"exact", "fuzzy"}
+        for item in evidence
+    )
+    claim_supported_count = sum(
+        item.claim_support_status in {"supported", "partial"}
         for item in evidence
     )
     if not evidence:
         issues.append("没有生成可核验的论文证据")
-    elif verified_count == 0:
+    elif source_verified_count == 0:
         issues.append("提取到的论文证据均未通过原文核验")
+    elif claim_supported_count == 0:
+        issues.append("原文引用存在，但没有证据被判定为直接支持对应结论")
     if not facts.research_problem.strip() and not facts.one_sentence_summary.strip():
         issues.append("研究问题和论文摘要均为空")
     return issues
@@ -312,9 +318,19 @@ class PaperAnalysisWorkflow:
     ) -> AnalysisWorkflowState:
         facts = PaperFactExtraction.model_validate(state["facts"])
         chunks = _model_list(PaperChunk, state["chunks"])
-        evidence = verify_evidence(facts.evidence, state["paper_text"], chunks)
+        source_evidence = verify_source_evidence(
+            facts.evidence,
+            state["paper_text"],
+            chunks,
+        )
+        evidence = verify_claim_support(
+            source_evidence,
+            client=self.client,
+            model=self.model,
+            progress_callback=self.progress_callback,
+        )
         verified_count = sum(
-            item.verification_status in {"verified_exact", "verified_fuzzy"}
+            item.source_match_status in {"exact", "fuzzy"}
             for item in evidence
         )
         needs_retry = verified_count == 0

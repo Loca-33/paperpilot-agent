@@ -90,6 +90,18 @@ def plan_response():
     }
 
 
+def claim_support_response():
+    return {
+        "decisions": [
+            {
+                "evidence_id": "EV-001",
+                "claim_support_status": "supported",
+                "rationale": "The quote directly supports the claim.",
+            }
+        ]
+    }
+
+
 def test_analyze_paper_uses_deepseek_responses_json_schema(monkeypatch):
     captured = {"requests": []}
 
@@ -101,7 +113,12 @@ def test_analyze_paper_uses_deepseek_responses_json_schema(monkeypatch):
         @staticmethod
         def create_response(**options):
             captured["requests"].append(options)
-            payload = fact_response() if len(captured["requests"]) == 1 else plan_response()
+            schema_name = options["text"]["format"]["name"]
+            payload = {
+                "PaperFactExtraction": fact_response,
+                "ClaimSupportVerification": claim_support_response,
+                "ReproductionPlan": plan_response,
+            }[schema_name]()
             return SimpleNamespace(
                 status="completed",
                 incomplete_details=None,
@@ -125,14 +142,18 @@ def test_analyze_paper_uses_deepseek_responses_json_schema(monkeypatch):
     assert result.evidence[0].chunk_id == "chunk-001"
     assert was_trimmed is False
     assert captured["client_options"]["base_url"] == "https://api.deepseek.com"
-    assert len(captured["requests"]) == 2
+    assert len(captured["requests"]) == 3
     assert all(request["model"] == "deepseek-flash" for request in captured["requests"])
     assert all(
         request["text"]["format"]["type"] == "json_schema"
         for request in captured["requests"]
     )
     assert captured["requests"][0]["text"]["format"]["name"] == "PaperFactExtraction"
-    assert captured["requests"][1]["text"]["format"]["name"] == "ReproductionPlan"
+    assert (
+        captured["requests"][1]["text"]["format"]["name"]
+        == "ClaimSupportVerification"
+    )
+    assert captured["requests"][2]["text"]["format"]["name"] == "ReproductionPlan"
     assert all(
         "schema" in request["text"]["format"] for request in captured["requests"]
     )
@@ -147,7 +168,8 @@ def test_analyze_paper_uses_deepseek_responses_json_schema(monkeypatch):
     assert all(request["stream"] is False for request in captured["requests"])
     assert "严谨的机器学习论文事实提取器" in captured["requests"][0]["instructions"]
     assert "论文分块" in captured["requests"][0]["input"]
-    assert "程序核验后的证据" in captured["requests"][1]["input"]
+    assert "claim" in captured["requests"][1]["input"]
+    assert "程序核验后的证据" in captured["requests"][2]["input"]
 
 
 def test_analyze_paper_rejects_invalid_structured_json(monkeypatch):

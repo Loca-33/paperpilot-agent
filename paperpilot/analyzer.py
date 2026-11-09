@@ -49,7 +49,7 @@ PLANNING_SYSTEM_PROMPT = guarded_system_prompt("""
 你是机器学习论文最小复现实验规划器。输入包含已提取的论文事实、程序核验后的证据和缺失信息。
 
 必须遵守：
-1. verified_exact 和 verified_fuzzy 可以作为论文事实；unverified 不能作为确定事实。
+1. 只有 source_match_status 为 exact/fuzzy 且 claim_support_status 为 supported/partial 的证据，才可作为论文事实；来源匹配成功但结论支持为 uncertain/unsupported 的证据必须保守处理。
 2. 严格区分论文事实与 Agent 推断。时间、难度、硬件、风险和任务安排属于 Agent 建议或估计。
 3. 论文没有说明的信息不得伪装成论文事实，应在计划中采用保守方案并说明需要实际测试。
 4. 目标是个人计算资源可完成的最小实验，不要求复现论文全部结果。
@@ -322,7 +322,10 @@ def _planning_prompt(
     verified_evidence = [
         item.model_dump()
         for item in evidence
-        if item.verification_status in {"verified_exact", "verified_fuzzy"}
+        if (
+            item.source_match_status in {"exact", "fuzzy"}
+            and item.claim_support_status in {"supported", "partial"}
+        )
     ][:PLANNING_EVIDENCE_LIMIT]
     facts_payload = facts.model_dump(exclude={"evidence", "explicit_missing_information"})
     document_data = untrusted_document_block(

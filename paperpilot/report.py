@@ -32,10 +32,16 @@ def analysis_to_markdown(analysis: PaperAnalysis, was_trimmed: bool = False) -> 
             f"{command}"
         )
     steps = "\n\n".join(step_sections)
-    status_labels = {
-        "verified_exact": "原文精确匹配",
-        "verified_fuzzy": "原文模糊匹配",
-        "unverified": "未核验通过",
+    source_status_labels = {
+        "exact": "精确匹配",
+        "fuzzy": "模糊匹配",
+        "not_found": "未找到",
+    }
+    claim_status_labels = {
+        "supported": "支持",
+        "partial": "部分支持",
+        "unsupported": "不支持",
+        "uncertain": "不确定",
     }
     type_labels = {
         "paper_fact": "论文原文事实",
@@ -45,9 +51,11 @@ def analysis_to_markdown(analysis: PaperAnalysis, was_trimmed: bool = False) -> 
     evidence = "\n".join(
         f"- [{item.id or '无编号'}] 第 {item.page} 页：**{item.claim}**  \n"
         f"  类型：{type_labels[item.evidence_type]}；"
-        f"核验：{status_labels[item.verification_status]}；"
+        f"来源匹配：{source_status_labels.get(item.source_match_status, '未知')}；"
+        f"结论支持：{claim_status_labels.get(item.claim_support_status, '未知')}；"
         f"分块：{item.chunk_id or '未关联'}  \n"
-        f"  原文依据：{item.quote}"
+        f"  原文依据：{item.quote}  \n"
+        f"  语义核验说明：{item.claim_support_reason or '未提供'}"
         for item in analysis.evidence
     )
 

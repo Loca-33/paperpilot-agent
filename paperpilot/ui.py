@@ -312,10 +312,16 @@ def render_step_metadata(step: dict) -> None:
 
 
 def render_evidence_metadata(item: dict) -> None:
-    status_labels = {
-        "verified_exact": "✓ 原文精确匹配",
-        "verified_fuzzy": "≈ 原文模糊匹配",
-        "unverified": "! 未核验通过",
+    source_status_labels = {
+        "exact": "✓ 来源精确匹配",
+        "fuzzy": "≈ 来源模糊匹配",
+        "not_found": "! 来源未找到",
+    }
+    claim_status_labels = {
+        "supported": "✓ 结论已支持",
+        "partial": "△ 结论部分支持",
+        "unsupported": "✕ 结论不支持",
+        "uncertain": "? 结论待复核",
     }
     type_labels = {
         "paper_fact": "论文原文事实",
@@ -324,12 +330,25 @@ def render_evidence_metadata(item: dict) -> None:
     }
     values = [
         type_labels.get(item.get("evidence_type"), "来源未知"),
-        status_labels.get(item.get("verification_status"), "状态未知"),
+        source_status_labels.get(
+            item.get("source_match_status"),
+            {
+                "verified_exact": "✓ 来源精确匹配",
+                "verified_fuzzy": "≈ 来源模糊匹配",
+                "unverified": "! 来源未找到",
+            }.get(item.get("verification_status"), "来源状态未知"),
+        ),
+        claim_status_labels.get(
+            item.get("claim_support_status"),
+            "? 结论状态未知",
+        ),
     ]
     if item.get("chunk_id"):
         values.append(f"分块：{item['chunk_id']}")
     pills = "".join(f'<span class="pp-pill">{escape(value)}</span>' for value in values)
     st.markdown(f'<div class="pp-meta-row">{pills}</div>', unsafe_allow_html=True)
+    if item.get("claim_support_reason"):
+        st.caption(f"语义核验说明：{item['claim_support_reason']}")
 
 
 def render_information_chart(data: dict) -> None:
@@ -362,15 +381,22 @@ def render_information_chart(data: dict) -> None:
 
 
 def render_evidence_chart(evidence: list[dict]) -> None:
-    status_labels = {
-        "verified_exact": "精确匹配",
-        "verified_fuzzy": "模糊匹配",
-        "unverified": "未核验",
+    source_status_labels = {
+        "exact": "来源精确匹配",
+        "fuzzy": "来源模糊匹配",
+        "not_found": "来源未找到",
+        # Compatibility with evidence exported before the two-stage change.
+        "verified_exact": "来源精确匹配",
+        "verified_fuzzy": "来源模糊匹配",
+        "unverified": "来源未找到",
     }
     counts = Counter(
         (
             int(item["page"]),
-            status_labels.get(item.get("verification_status"), "未核验"),
+            source_status_labels.get(
+                item.get("source_match_status") or item.get("verification_status"),
+                "来源未找到",
+            ),
         )
         for item in evidence
         if item.get("page") is not None
@@ -379,7 +405,7 @@ def render_evidence_chart(evidence: list[dict]) -> None:
         st.info("暂无可绘制的页码证据。")
         return
     records = [
-        {"页码": page, "核验状态": status, "证据数": count}
+        {"页码": page, "来源匹配状态": status, "证据数": count}
         for (page, status), count in sorted(counts.items())
     ]
     chart = (
@@ -394,20 +420,79 @@ def render_evidence_chart(evidence: list[dict]) -> None:
             ),
             y=alt.Y("证据数:Q", title="证据条数", axis=alt.Axis(tickMinStep=1)),
             color=alt.Color(
-                "核验状态:N",
-                title="核验状态",
+                "来源匹配状态:N",
+                title="来源匹配状态",
                 scale=alt.Scale(
-                    domain=["精确匹配", "模糊匹配", "未核验"],
+                    domain=["来源精确匹配", "来源模糊匹配", "来源未找到"],
                     range=["#16a34a", "#f59e0b", "#dc2626"],
                 ),
             ),
             tooltip=[
                 alt.Tooltip("页码:O", title="第几页"),
-                alt.Tooltip("核验状态:N"),
+                alt.Tooltip("来源匹配状态:N"),
                 alt.Tooltip("证据数:Q"),
             ],
         )
-        .properties(height=250, title="原文证据页码与核验状态分布")
+        .properties(height=250, title="来源匹配页码分布")
     )
     st.altair_chart(chart, width="stretch")
-    st.caption("精确匹配表示引用文本在对应页中存在；模糊匹配和未核验内容仍需人工检查。")
+    st.caption("来源匹配只表示 quote 在对应页面的存在程度，不代表 claim 已被论文支持。")
+
+    claim_status_labels = {
+        "supported": "结论已支持",
+        "partial": "结论部分支持",
+        "unsupported": "结论不支持",
+        "uncertain": "结论待复核",
+    }
+    claim_counts = Counter(
+        (
+            int(item["page"]),
+            claim_status_labels.get(
+                item.get("claim_support_status"),
+                "结论待复核",
+            ),
+        )
+        for item in evidence
+        if item.get("page") is not None
+    )
+    if claim_counts:
+        claim_records = [
+            {"页码": page, "结论支持状态": status, "证据数": count}
+            for (page, status), count in sorted(claim_counts.items())
+        ]
+        claim_chart = (
+            alt.Chart(alt.Data(values=claim_records))
+            .mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
+            .encode(
+                x=alt.X(
+                    "页码:O",
+                    title="PDF 页码",
+                    sort="ascending",
+                    axis=alt.Axis(labelAngle=0),
+                ),
+                y=alt.Y("证据数:Q", title="证据条数", axis=alt.Axis(tickMinStep=1)),
+                color=alt.Color(
+                    "结论支持状态:N",
+                    title="结论支持状态",
+                    scale=alt.Scale(
+                        domain=[
+                            "结论已支持",
+                            "结论部分支持",
+                            "结论不支持",
+                            "结论待复核",
+                        ],
+                        range=["#16a34a", "#f59e0b", "#dc2626", "#64748b"],
+                    ),
+                ),
+                tooltip=[
+                    alt.Tooltip("页码:O", title="第几页"),
+                    alt.Tooltip("结论支持状态:N"),
+                    alt.Tooltip("证据数:Q"),
+                ],
+            )
+            .properties(height=250, title="结论与原文引用的支持关系")
+        )
+        st.altair_chart(claim_chart, width="stretch")
+        st.caption(
+            "结论支持状态由 claim 与 quote 的语义核验得到；部分支持、 不支持和待复核内容不应当当作确定事实。"
+        )

@@ -29,6 +29,23 @@ def disable_real_semantic_model(monkeypatch) -> None:
             message="测试中使用关键词与意图检索。",
         ),
     )
+    monkeypatch.setattr(
+        qa,
+        "verify_claim_support",
+        lambda evidence, **kwargs: [
+            item.model_copy(
+                update={
+                    "claim_support_status": (
+                        "supported"
+                        if item.source_match_status in {"exact", "fuzzy"}
+                        else "unsupported"
+                    ),
+                    "claim_support_reason": "测试语义核验结果",
+                }
+            )
+            for item in evidence
+        ],
+    )
 
 
 def test_question_answer_repairs_page_and_marks_verified_support(monkeypatch) -> None:

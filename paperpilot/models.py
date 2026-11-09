@@ -2,7 +2,14 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+
+SourceMatchStatus = Literal["exact", "fuzzy", "not_found"]
+ClaimSupportStatus = Literal["supported", "partial", "unsupported", "uncertain"]
+LegacyVerificationStatus = Literal[
+    "verified_exact", "verified_fuzzy", "unverified"
+]
 
 
 class PaperChunk(BaseModel):
@@ -23,17 +30,57 @@ class EvidenceDraft(BaseModel):
 
 
 class Evidence(BaseModel):
+    """Evidence with separate source-grounding and claim-support decisions."""
+
     id: str = ""
     page: int = Field(description="PDF page number, starting from 1")
     claim: str = Field(description="The conclusion supported by this evidence")
     chunk_id: str = ""
     quote: str = Field(description="A short, faithful excerpt from the paper")
-    verification_status: Literal[
-        "verified_exact", "verified_fuzzy", "unverified"
-    ] = "unverified"
+    source_match_status: SourceMatchStatus = "not_found"
+    claim_support_status: ClaimSupportStatus = "uncertain"
+    claim_support_reason: str = Field(default="", max_length=600)
+    # Kept for compatibility with previously exported JSON. New code should use
+    # source_match_status and claim_support_status instead.
+    verification_status: LegacyVerificationStatus = "unverified"
     evidence_type: Literal[
         "paper_fact", "agent_inference", "external_source"
     ] = "paper_fact"
+
+    @model_validator(mode="after")
+    def synchronize_legacy_status(self) -> "Evidence":
+        legacy_to_source = {
+            "verified_exact": "exact",
+            "verified_fuzzy": "fuzzy",
+            "unverified": "not_found",
+        }
+        # Permit older payloads to populate the new source status.
+        if (
+            self.source_match_status == "not_found"
+            and self.verification_status != "unverified"
+        ):
+            self.source_match_status = legacy_to_source[self.verification_status]
+        source_to_legacy = {
+            "exact": "verified_exact",
+            "fuzzy": "verified_fuzzy",
+            "not_found": "unverified",
+        }
+        self.verification_status = source_to_legacy[self.source_match_status]
+        return self
+
+
+class ClaimSupportDecision(BaseModel):
+    """One semantic claim-versus-quote decision from the verifier model."""
+
+    evidence_id: str
+    claim_support_status: ClaimSupportStatus
+    rationale: str = Field(default="", max_length=600)
+
+
+class ClaimSupportVerification(BaseModel):
+    """Batch semantic verification output for source-grounded evidence."""
+
+    decisions: list[ClaimSupportDecision] = Field(default_factory=list, max_length=48)
 
 
 class RetrievedChunkReference(BaseModel):

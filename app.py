@@ -472,9 +472,93 @@ if "analysis" in st.session_state:
                             + "、".join(result["question_intents"])
                         )
                     support_status = result.get("support_status")
+                    support_labels = {
+                        "supported": "高",
+                        "partially_supported": "中",
+                        "needs_review": "待复核",
+                        "insufficient": "不足",
+                    }
+                    claims = result.get("claims") or []
+                    if claims:
+                        evidence_items = result.get("evidence") or []
+                        source_counts = {
+                            "exact": sum(
+                                item.get("source_match_status") == "exact"
+                                for item in evidence_items
+                            ),
+                            "fuzzy": sum(
+                                item.get("source_match_status") == "fuzzy"
+                                for item in evidence_items
+                            ),
+                            "not_found": sum(
+                                item.get("source_match_status") == "not_found"
+                                for item in evidence_items
+                            ),
+                        }
+                        semantic_counts = {
+                            status: sum(
+                                item.get("claim_support_status") == status
+                                for item in evidence_items
+                            )
+                            for status in (
+                                "supported",
+                                "partial",
+                                "unsupported",
+                                "uncertain",
+                            )
+                        }
+                        coverage = float(result.get("evidence_coverage") or 0.0)
+                        st.info(
+                            f"回答可信度：{support_labels.get(support_status, '待复核')}｜"
+                            f"Claim Coverage：{result.get('supported_claims', 0)} / "
+                            f"{result.get('total_claims', len(claims))} "
+                            f"（{coverage:.0%}）｜"
+                            f"Source Match：{source_counts['exact']} exact、"
+                            f"{source_counts['fuzzy']} fuzzy、"
+                            f"{source_counts['not_found']} not_found｜"
+                            f"Semantic Support：{semantic_counts['supported']} supported、"
+                            f"{semantic_counts['partial']} partial、"
+                            f"{semantic_counts['unsupported']} unsupported、"
+                            f"{semantic_counts['uncertain']} uncertain"
+                        )
+                        evidence_by_id = {
+                            item.get("id"): item for item in evidence_items
+                        }
+                        with st.expander("Claim 级核验", expanded=False):
+                            for claim in claims:
+                                claim_status_labels = {
+                                    "supported": "✓ 支持",
+                                    "partial": "△ 部分支持",
+                                    "unsupported": "✕ 不支持",
+                                    "uncertain": "? 待复核",
+                                }
+                                st.write(
+                                    f"{claim.get('claim_id', 'Claim')}："
+                                    f"{claim.get('text', '')}"
+                                )
+                                st.caption(
+                                    f"状态：{claim_status_labels.get(claim.get('claim_support_status'), '未知')}｜"
+                                    f"证据：{', '.join(claim.get('evidence_ids') or []) or '无'}"
+                                )
+                                if claim.get("claim_support_reason"):
+                                    st.caption(claim["claim_support_reason"])
+                                linked_evidence = [
+                                    evidence_by_id[evidence_id]
+                                    for evidence_id in claim.get("evidence_ids") or []
+                                    if evidence_id in evidence_by_id
+                                ]
+                                for item in sort_evidence_by_page(linked_evidence):
+                                    st.caption(
+                                        f"第 {item['page']} 页：{item['quote']}"
+                                    )
                     if support_status == "supported":
                         st.success(
                             "引用已在原文中找到，且当前回答所用结论通过语义支持核验。"
+                        )
+                    elif support_status == "partially_supported":
+                        st.warning(
+                            "部分 Claim 获得原文支持，但回答仍包含未充分支持的 Claim，"
+                            "请按 Claim 级核验结果复核。"
                         )
                     elif support_status == "needs_review":
                         st.warning(

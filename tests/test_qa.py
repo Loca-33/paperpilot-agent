@@ -4,7 +4,11 @@ import pytest
 
 from paperpilot import qa
 from paperpilot.chunking import build_paper_chunks
-from paperpilot.models import EvidenceDraft, PaperQuestionAnswerDraft
+from paperpilot.models import (
+    AnswerClaimDraft,
+    EvidenceDraft,
+    PaperQuestionAnswerDraft,
+)
 from paperpilot.semantic import SemanticScoreResult
 
 
@@ -214,3 +218,63 @@ def test_paraphrased_quote_is_repaired_to_exact_source_sentence(monkeypatch) -> 
     assert result.evidence[0].page == 2
     assert result.evidence[0].verification_status == "verified_exact"
     assert result.evidence[0].quote.startswith("The learning rate is 0.001")
+
+
+def test_qa_uses_claim_level_coverage_instead_of_any_single_evidence(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        qa,
+        "_call_json_model",
+        lambda **kwargs: PaperQuestionAnswerDraft(
+            answer="论文报告了两个实验结论，并提出一个没有证据的延伸结论。",
+            evidence=[
+                EvidenceDraft(
+                    claim="第一项结论",
+                    page=1,
+                    chunk_id="chunk-001",
+                    quote="The model uses two layers.",
+                ),
+                EvidenceDraft(
+                    claim="第二项结论",
+                    page=2,
+                    chunk_id="chunk-002",
+                    quote="The learning rate is 0.001",
+                ),
+            ],
+            claims=[
+                AnswerClaimDraft(
+                    claim_id="C-001",
+                    text="第一项结论",
+                    evidence_indices=[1],
+                ),
+                AnswerClaimDraft(
+                    claim_id="C-002",
+                    text="第二项结论",
+                    evidence_indices=[2],
+                ),
+                AnswerClaimDraft(
+                    claim_id="C-003",
+                    text="没有证据的延伸结论",
+                    evidence_indices=[],
+                ),
+            ],
+        ),
+    )
+
+    result = qa.answer_paper_question(
+        question="论文的实验结论是什么？",
+        paper_text=PAPER_TEXT,
+        chunks=build_paper_chunks(PAPER_TEXT),
+        client=SimpleNamespace(),
+    )
+
+    assert result.support_status == "partially_supported"
+    assert result.supported_claims == 2
+    assert result.total_claims == 3
+    assert result.evidence_coverage == 2 / 3
+    assert [claim.claim_support_status for claim in result.claims] == [
+        "supported",
+        "supported",
+        "unsupported",
+    ]

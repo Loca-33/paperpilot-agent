@@ -83,6 +83,25 @@ class ClaimSupportVerification(BaseModel):
     decisions: list[ClaimSupportDecision] = Field(default_factory=list, max_length=48)
 
 
+class AnswerClaimDraft(BaseModel):
+    """One atomic claim from a model-generated paper answer."""
+
+    claim_id: str = Field(default="", max_length=40)
+    text: str = Field(max_length=1000)
+    # One-based positions in PaperQuestionAnswerDraft.evidence.
+    evidence_indices: list[int] = Field(default_factory=list, max_length=12)
+
+
+class AnswerClaim(BaseModel):
+    """Claim-level evidence coverage after both verification stages."""
+
+    claim_id: str
+    text: str
+    evidence_ids: list[str] = Field(default_factory=list, max_length=12)
+    claim_support_status: ClaimSupportStatus = "uncertain"
+    claim_support_reason: str = Field(default="", max_length=600)
+
+
 class RetrievedChunkReference(BaseModel):
     """Metadata for one chunk selected by the question retriever."""
 
@@ -103,6 +122,7 @@ class PaperQuestionAnswerDraft(BaseModel):
 
     answer: str
     evidence: list[EvidenceDraft] = Field(default_factory=list, max_length=12)
+    claims: list[AnswerClaimDraft] = Field(default_factory=list, max_length=12)
     insufficient_information: bool = False
 
 
@@ -111,8 +131,17 @@ class PaperQuestionAnswer(BaseModel):
 
     answer: str
     evidence: list[Evidence] = Field(default_factory=list)
-    support_status: Literal["supported", "needs_review", "insufficient"]
+    support_status: Literal[
+        "supported",
+        "partially_supported",
+        "needs_review",
+        "insufficient",
+    ]
     insufficient_information: bool = False
+    claims: list[AnswerClaim] = Field(default_factory=list, max_length=12)
+    evidence_coverage: float = Field(default=0.0, ge=0.0, le=1.0)
+    supported_claims: int = Field(default=0, ge=0)
+    total_claims: int = Field(default=0, ge=0)
     retrieved_chunks: list[RetrievedChunkReference] = Field(default_factory=list)
     question_intents: list[str] = Field(default_factory=list)
     retrieval_notice: str = ""

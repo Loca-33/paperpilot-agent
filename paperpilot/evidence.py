@@ -78,8 +78,14 @@ def verify_source_evidence(
     drafts: list[EvidenceDraft],
     paper_text: str,
     chunks: list[PaperChunk],
+    *,
+    deduplicate: bool = True,
 ) -> list[Evidence]:
-    """Stage 1: deterministically verify quote-to-page source grounding."""
+    """Stage 1: deterministically verify quote-to-page source grounding.
+
+    QA can disable deduplication so one-based claim evidence indices keep their
+    correspondence with the model's original evidence array.
+    """
 
     pages = split_page_texts(paper_text)
     verified: list[Evidence] = []
@@ -89,9 +95,10 @@ def verify_source_evidence(
         normalized_quote = normalize_text(draft.quote)
         normalized_claim = normalize_text(draft.claim)
         identity = (draft.page, normalized_quote, normalized_claim)
-        if identity in seen:
+        if deduplicate and identity in seen:
             continue
-        seen.add(identity)
+        if deduplicate:
+            seen.add(identity)
 
         page_text = normalize_text(pages.get(draft.page, ""))
         if normalized_quote and normalized_quote in page_text:

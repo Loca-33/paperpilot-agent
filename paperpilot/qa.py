@@ -13,7 +13,10 @@ from .analyzer import ENV_PATH, _call_json_model
 from .chunking import format_chunks_for_prompt, split_page_texts
 from .evidence import normalize_text, verify_claim_support, verify_source_evidence
 from .models import (
+    AnswerClaim,
+    AnswerClaimDraft,
     EvidenceDraft,
+    Evidence,
     PaperChunk,
     PaperQuestionAnswer,
     PaperQuestionAnswerDraft,
@@ -34,14 +37,18 @@ QA_SYSTEM_PROMPT = guarded_system_prompt("""
 必须遵守：
 1. 只依据本次提供的检索分块回答，不得使用外部知识补全。
 2. 用户问题可能是中文，而论文是英文；应根据含义判断相关性，不能要求问题与原文措辞完全相同。
-3. 找到相关信息时直接回答，并提供一到六条 evidence。
-4. evidence.quote 必须复制论文中的简短连续原文，不得改写；page 来自 [PAGE N]，
+3. 将回答拆成不超过 12 条相互独立的原子 claim，每条 claim 只表达一个可核验结论。
+4. 每条 claim 必须包含 claim_id、text 和 evidence_indices；evidence_indices 是本次 evidence 数组中的 1-based 编号。
+   没有原文依据的 claim 必须使用空 evidence_indices，不得为了提高覆盖率强行关联证据。
+5. 先按 evidence 数组的实际顺序组织引用，再让 evidence_indices 指向对应位置；不要使用不存在的编号。
+6. 找到相关信息时直接回答，并提供一到六条 evidence。
+7. evidence.quote 必须复制论文中的简短连续原文，不得改写；page 来自 [PAGE N]，
    chunk_id 来自 [CHUNK ...]。
-5. 初次分析摘要只能帮助理解问题和定位内容，最终回答与 evidence 必须能由论文分块支持。
-6. 只有检索内容确实无法回答时，才将 insufficient_information 设为 true。
-7. 不得伪造实验结果、参数、表格内容、页码或引用。
-8. 用清晰中文简洁回答，论文中的专有名词保留原文。
-9. 只输出符合 JSON Schema 的 JSON 对象，不要输出 Markdown。
+8. 初次分析摘要只能帮助理解问题和定位内容，最终回答、claims 与 evidence 必须能由论文分块支持。
+9. 只有检索内容确实无法回答时，才将 insufficient_information 设为 true。
+10. 不得伪造实验结果、参数、表格内容、页码或引用。
+11. 用清晰中文简洁回答，论文中的专有名词保留原文。
+12. 只输出符合 JSON Schema 的 JSON 对象，不要输出 Markdown。
 """)
 
 
@@ -287,6 +294,120 @@ def _references(results: list[RetrievedChunk]) -> list[RetrievedChunkReference]:
     ]
 
 
+def _fallback_answer_claim(draft: PaperQuestionAnswerDraft) -> list[AnswerClaimDraft]:
+    """Keep older model responses usable while preferring explicit claims."""
+
+    if draft.claims or not draft.answer.strip():
+        return list(draft.claims)
+    return [
+        AnswerClaimDraft(
+            claim_id="C-001",
+            text=draft.answer.strip(),
+            evidence_indices=list(range(1, len(draft.evidence) + 1)),
+        )
+    ]
+
+
+def _build_answer_claims(
+    draft: PaperQuestionAnswerDraft,
+    evidence: list[Evidence],
+) -> list[AnswerClaim]:
+    """Map one-based draft evidence positions to verified evidence IDs."""
+
+    evidence_by_index = {
+        index: item for index, item in enumerate(evidence, start=1)
+    }
+    evidence_by_id = {item.id: item for item in evidence}
+    claims: list[AnswerClaim] = []
+    used_claim_ids: set[str] = set()
+    for index, draft_claim in enumerate(
+        _fallback_answer_claim(draft),
+        start=1,
+    ):
+        text = draft_claim.text.strip()
+        if not text:
+            continue
+        claim_id = draft_claim.claim_id.strip() or f"C-{index:03d}"
+        if claim_id in used_claim_ids:
+            claim_id = f"C-{index:03d}"
+        while claim_id in used_claim_ids:
+            index += 1
+            claim_id = f"C-{index:03d}"
+        used_claim_ids.add(claim_id)
+        evidence_ids: list[str] = []
+        for evidence_index in draft_claim.evidence_indices:
+            item = evidence_by_index.get(evidence_index)
+            if item is not None and item.id not in evidence_ids:
+                evidence_ids.append(item.id)
+
+        linked = [evidence_by_id[evidence_id] for evidence_id in evidence_ids]
+        statuses = [item.claim_support_status for item in linked]
+        reasons = []
+        for item in linked:
+            reason = item.claim_support_reason.strip()
+            if reason and reason not in reasons:
+                reasons.append(reason)
+
+        if not linked:
+            support_status = "unsupported"
+            reason = "该 claim 没有关联可核验的原文证据。"
+        elif all(status == "supported" for status in statuses):
+            support_status = "supported"
+            reason = "关联证据均通过 claim 与 quote 的语义支持核验。"
+        elif any(status in {"supported", "partial"} for status in statuses):
+            support_status = "partial"
+            reason = "关联证据只能支持该 claim 的部分内容。"
+        elif any(status == "uncertain" for status in statuses):
+            support_status = "uncertain"
+            reason = "关联证据的语义支持判断不确定，请人工复核。"
+        else:
+            support_status = "unsupported"
+            reason = "关联原文引用不能支持该 claim。"
+
+        if reasons and support_status != "supported":
+            reason = f"{reason} {'；'.join(reasons[:2])}"
+        claims.append(
+            AnswerClaim(
+                claim_id=claim_id,
+                text=text,
+                evidence_ids=evidence_ids,
+                claim_support_status=support_status,
+                claim_support_reason=reason,
+            )
+        )
+    return claims
+
+
+def _answer_support_summary(
+    claims: list[AnswerClaim],
+    draft: PaperQuestionAnswerDraft,
+) -> tuple[str, float, int, int]:
+    total_claims = len(claims)
+    supported_claims = sum(
+        claim.claim_support_status == "supported"
+        for claim in claims
+    )
+    coverage = supported_claims / total_claims if total_claims else 0.0
+    if total_claims and supported_claims == total_claims:
+        support_status = "supported"
+    elif any(
+        claim.claim_support_status in {"supported", "partial"}
+        for claim in claims
+    ):
+        support_status = "partially_supported"
+    elif (
+        total_claims
+        and draft.insufficient_information
+        and not any(claim.evidence_ids for claim in claims)
+    ):
+        support_status = "insufficient"
+    elif total_claims:
+        support_status = "needs_review"
+    else:
+        support_status = "insufficient" if draft.insufficient_information else "needs_review"
+    return support_status, coverage, supported_claims, total_claims
+
+
 def answer_paper_question(
     question: str,
     paper_text: str,
@@ -387,6 +508,7 @@ def answer_paper_question(
         repaired_drafts,
         paper_text,
         selected_chunks,
+        deduplicate=False,
     )
     evidence = verify_claim_support(
         source_evidence,
@@ -394,40 +516,20 @@ def answer_paper_question(
         model=selected_model,
         progress_callback=progress_callback,
     )
-    source_grounded = [
-        item
-        for item in evidence
-        if item.source_match_status in {"exact", "fuzzy"}
-    ]
-    all_claims_supported = bool(source_grounded) and all(
-        item.claim_support_status == "supported"
-        for item in source_grounded
+    claims = _build_answer_claims(draft, evidence)
+    support_status, evidence_coverage, supported_claims, total_claims = (
+        _answer_support_summary(claims, draft)
     )
-    has_partial_or_supported_claim = any(
-        item.claim_support_status in {"supported", "partial"}
-        for item in source_grounded
-    )
-    has_source_match = any(
-        item.source_match_status in {"exact", "fuzzy"}
-        for item in evidence
-    )
-    if all_claims_supported:
-        support_status = "supported"
-    elif (
-        has_partial_or_supported_claim
-        or has_source_match
-        or evidence
-        or not draft.insufficient_information
-    ):
-        support_status = "needs_review"
-    else:
-        support_status = "insufficient"
 
     result = PaperQuestionAnswer(
         answer=draft.answer,
         evidence=evidence,
         support_status=support_status,
         insufficient_information=support_status == "insufficient",
+        claims=claims,
+        evidence_coverage=evidence_coverage,
+        supported_claims=supported_claims,
+        total_claims=total_claims,
         retrieved_chunks=references,
         question_intents=list(route.intents),
         retrieval_notice=semantic_result.message,

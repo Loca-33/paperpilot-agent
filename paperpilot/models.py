@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, model_validator
 
 SourceMatchStatus = Literal["exact", "fuzzy", "not_found"]
 ClaimSupportStatus = Literal["supported", "partial", "unsupported", "uncertain"]
+RetrievalConfidenceLevel = Literal["high", "medium", "low"]
 LegacyVerificationStatus = Literal[
     "verified_exact", "verified_fuzzy", "unverified"
 ]
@@ -115,6 +116,8 @@ class RetrievedChunkReference(BaseModel):
     semantic_score: float | None = None
     retrieval_reasons: list[str] = Field(default_factory=list)
     low_confidence: bool = False
+    exact_phrase_match: bool = False
+    section_relevant: bool = False
 
 
 class PaperQuestionAnswerDraft(BaseModel):
@@ -145,6 +148,9 @@ class PaperQuestionAnswer(BaseModel):
     retrieved_chunks: list[RetrievedChunkReference] = Field(default_factory=list)
     question_intents: list[str] = Field(default_factory=list)
     retrieval_notice: str = ""
+    retrieval_confidence: RetrievalConfidenceLevel = "low"
+    retrieval_confidence_reason: str = ""
+    retrieval_confidence_signals: list[str] = Field(default_factory=list, max_length=8)
 
 
 class ReproductionStep(BaseModel):

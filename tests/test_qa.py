@@ -142,6 +142,41 @@ def test_no_retrieval_result_is_insufficient_without_model_call(monkeypatch) -> 
     assert result.evidence == []
 
 
+def test_low_confidence_candidates_abstain_before_model_call(monkeypatch) -> None:
+    monkeypatch.setattr(
+        qa,
+        "build_semantic_scores",
+        lambda chunks, query: SemanticScoreResult(
+            scores={
+                chunk.chunk_id: 0.18 + index * 0.02
+                for index, chunk in enumerate(chunks)
+            },
+            available=True,
+            message="测试中的弱语义候选。",
+        ),
+    )
+    monkeypatch.setattr(
+        qa,
+        "_call_json_model",
+        lambda **kwargs: (_ for _ in ()).throw(
+            AssertionError("Model must not run when confidence is low")
+        ),
+    )
+
+    result = qa.answer_paper_question(
+        question="量子纠缠严格证明",
+        paper_text=PAPER_TEXT,
+        chunks=build_paper_chunks(PAPER_TEXT),
+        client=SimpleNamespace(),
+    )
+
+    assert result.retrieval_confidence == "low"
+    assert result.support_status == "insufficient"
+    assert result.insufficient_information is True
+    assert result.retrieved_chunks
+    assert result.answer.startswith("当前论文中没有找到足够可靠的内容")
+
+
 def test_general_overview_question_reaches_model_without_chinese_word_overlap(
     monkeypatch,
 ) -> None:

@@ -1,7 +1,14 @@
 from paperpilot.models import PaperChunk
 import pytest
 
-from paperpilot.retrieval import infer_sections, retrieve_chunks, route_query
+from paperpilot.retrieval import (
+    QueryRoute,
+    RetrievedChunk,
+    assess_retrieval_confidence,
+    infer_sections,
+    retrieve_chunks,
+    route_query,
+)
 
 
 def sample_chunks() -> list[PaperChunk]:
@@ -156,3 +163,56 @@ def test_semantic_scores_retrieve_paraphrase_without_word_overlap() -> None:
 
 def test_unknown_zero_overlap_question_does_not_return_random_chunks() -> None:
     assert retrieve_chunks(overview_chunks(), "量子纠缠严格证明", top_k=3) == []
+
+
+def test_confidence_gate_rejects_weak_relative_semantic_candidates() -> None:
+    question = "量子纠缠严格证明"
+    results = retrieve_chunks(
+        overview_chunks(),
+        question,
+        top_k=3,
+        semantic_scores={
+            "front": 0.14,
+            "abstract": 0.19,
+            "introduction": 0.16,
+            "method": 0.21,
+        },
+    )
+
+    assessment = assess_retrieval_confidence(results, route_query(question))
+
+    assert results
+    assert assessment.level == "low"
+    assert "BM25" in assessment.reason
+
+
+def test_confidence_gate_allows_strong_absolute_lexical_match() -> None:
+    question = "论文的学习率是多少？"
+    results = retrieve_chunks(sample_chunks(), question, top_k=3)
+
+    assessment = assess_retrieval_confidence(results, route_query(question))
+
+    assert assessment.level == "high"
+    assert any(signal.startswith("BM25") for signal in assessment.signals)
+
+
+def test_confidence_gate_keeps_broad_intent_section_fallback_as_medium() -> None:
+    abstract_chunk = overview_chunks()[1]
+    assessment = assess_retrieval_confidence(
+        [
+            RetrievedChunk(
+                chunk=abstract_chunk,
+                score=0.2,
+                matched_terms=(),
+                section_relevant=True,
+            )
+        ],
+        QueryRoute(
+            intents=("overview",),
+            preferred_sections=("abstract",),
+            broad_question=True,
+        ),
+    )
+
+    assert assessment.level == "medium"
+    assert "命中意图相关章节" in assessment.signals

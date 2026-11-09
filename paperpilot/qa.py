@@ -23,12 +23,22 @@ from .models import (
     RetrievedChunkReference,
 )
 from .prompt_security import guarded_system_prompt, untrusted_document_block
-from .retrieval import RetrievedChunk, retrieve_chunks, route_query, tokenize
+from .retrieval import (
+    RetrievedChunk,
+    assess_retrieval_confidence,
+    retrieve_chunks,
+    route_query,
+    tokenize,
+)
 from .semantic import build_semantic_scores
 
 
 QA_MAX_OUTPUT_TOKENS = 8192
 QA_RETRIEVAL_CHARACTER_LIMIT = 48_000
+LOW_CONFIDENCE_ANSWER = (
+    "当前论文中没有找到足够可靠的内容来回答这个问题。"
+    "请调整问题或指定章节后重试。"
+)
 
 
 QA_SYSTEM_PROMPT = guarded_system_prompt("""
@@ -289,6 +299,8 @@ def _references(results: list[RetrievedChunk]) -> list[RetrievedChunkReference]:
             ),
             retrieval_reasons=list(result.retrieval_reasons),
             low_confidence=result.low_confidence,
+            exact_phrase_match=result.exact_phrase_match,
+            section_relevant=result.section_relevant,
         )
         for result in results
     ]
@@ -443,17 +455,35 @@ def answer_paper_question(
             semantic_scores=semantic_result.scores,
         )
     )
+    confidence = assess_retrieval_confidence(retrieved, route)
     references = _references(retrieved)
     if not retrieved:
         if progress_callback is not None:
             progress_callback("没有检索到与问题直接相关的论文分块。")
         return PaperQuestionAnswer(
-            answer="当前论文分块中没有检索到与问题直接相关的内容，请调整问题或指定章节。",
+            answer=LOW_CONFIDENCE_ANSWER,
             support_status="insufficient",
             insufficient_information=True,
             retrieved_chunks=[],
             question_intents=list(route.intents),
             retrieval_notice=semantic_result.message,
+            retrieval_confidence=confidence.level,
+            retrieval_confidence_reason=confidence.reason,
+            retrieval_confidence_signals=list(confidence.signals),
+        )
+    if confidence.level == "low":
+        if progress_callback is not None:
+            progress_callback("检索置信度低，已停止模型生成以避免不可靠回答。")
+        return PaperQuestionAnswer(
+            answer=LOW_CONFIDENCE_ANSWER,
+            support_status="insufficient",
+            insufficient_information=True,
+            retrieved_chunks=references,
+            question_intents=list(route.intents),
+            retrieval_notice=semantic_result.message,
+            retrieval_confidence=confidence.level,
+            retrieval_confidence_reason=confidence.reason,
+            retrieval_confidence_signals=list(confidence.signals),
         )
 
     selected_chunks = [item.chunk for item in retrieved]
@@ -533,6 +563,9 @@ def answer_paper_question(
         retrieved_chunks=references,
         question_intents=list(route.intents),
         retrieval_notice=semantic_result.message,
+        retrieval_confidence=confidence.level,
+        retrieval_confidence_reason=confidence.reason,
+        retrieval_confidence_signals=list(confidence.signals),
     )
     if progress_callback is not None:
         progress_callback("论文问答完成。")

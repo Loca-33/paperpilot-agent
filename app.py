@@ -355,6 +355,7 @@ if "analysis" in st.session_state:
         st.info(
             "首次分析使用 LangGraph 多节点工作流；本页单独使用细粒度问答分块、"
             "BM25、多语言语义匹配、问题意图和 Top-K 混合检索。"
+            "低置信度检索会在调用模型前被拒答。"
         )
         stored_paper_text = st.session_state.get("paper_text", "")
         stored_chunk_data = st.session_state.get("paper_qa_chunks") or []
@@ -464,6 +465,25 @@ if "analysis" in st.session_state:
                 with st.container(border=True):
                     st.markdown(f"**问题：{history_item['question']}**")
                     st.write(result["answer"])
+                    retrieval_confidence = result.get("retrieval_confidence")
+                    if retrieval_confidence:
+                        confidence_labels = {
+                            "high": "高",
+                            "medium": "中",
+                            "low": "低",
+                        }
+                        st.caption(
+                            "检索置信度："
+                            f"{confidence_labels.get(retrieval_confidence, '未评估')}｜"
+                            f"{result.get('retrieval_confidence_reason') or '未提供判断说明'}"
+                        )
+                        confidence_signals = result.get(
+                            "retrieval_confidence_signals"
+                        ) or []
+                        if confidence_signals:
+                            st.caption(
+                                "检索依据：" + "、".join(confidence_signals)
+                            )
                     if result.get("retrieval_notice"):
                         st.caption(result["retrieval_notice"])
                     if result.get("question_intents"):
@@ -593,11 +613,22 @@ if "analysis" in st.session_state:
                                 if reference.get("low_confidence")
                                 else ""
                             )
+                            exact_phrase_hint = (
+                                "｜完整短语命中"
+                                if reference.get("exact_phrase_match")
+                                else ""
+                            )
+                            section_hint = (
+                                "｜意图相关章节"
+                                if reference.get("section_relevant")
+                                else ""
+                            )
                             st.markdown(
                                 f"- **{reference['chunk_id']}**｜"
                                 f"第 {page_range} 页｜{section_name}｜"
                                 f"综合相关度 {reference['score']:.3f}｜"
-                                f"{reasons or '候选兜底'}{confidence_hint}"
+                                f"{reasons or '候选兜底'}{exact_phrase_hint}"
+                                f"{section_hint}{confidence_hint}"
                             )
 
                     with st.expander("回答证据", expanded=False):

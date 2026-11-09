@@ -7,7 +7,7 @@ from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from .models import PaperChunk
+from .models import PaperChunk, RetrievalConfidenceLevel
 
 
 _ENGLISH_OR_NUMBER = re.compile(r"[a-z][a-z0-9_-]*|\d+(?:\.\d+)?", re.I)
@@ -268,6 +268,17 @@ class RetrievedChunk:
     semantic_score: float | None = None
     retrieval_reasons: tuple[str, ...] = ()
     low_confidence: bool = False
+    exact_phrase_match: bool = False
+    section_relevant: bool = False
+
+
+@dataclass(frozen=True)
+class RetrievalConfidenceAssessment:
+    """Absolute-confidence decision made before a QA model call."""
+
+    level: RetrievalConfidenceLevel
+    reason: str
+    signals: tuple[str, ...] = ()
 
 
 def _normalize(text: str) -> str:
@@ -388,6 +399,97 @@ def _select_diverse(
     return selected[:top_k]
 
 
+def assess_retrieval_confidence(
+    results: list[RetrievedChunk],
+    route: QueryRoute,
+) -> RetrievalConfidenceAssessment:
+    """Decide whether retrieved chunks are reliable enough for a model call.
+
+    Ranking is necessarily relative to the current paper.  This gate instead
+    uses absolute lexical and semantic signals, plus explicit phrase, intent,
+    and section evidence, so a merely top-ranked but unrelated chunk does not
+    become model context.
+    """
+
+    if not results:
+        return RetrievalConfidenceAssessment(
+            level="low",
+            reason="没有检索到候选分块。",
+        )
+
+    best_lexical = max(item.lexical_score for item in results)
+    semantic_scores = [
+        item.semantic_score
+        for item in results
+        if item.semantic_score is not None
+    ]
+    best_semantic = max(semantic_scores) if semantic_scores else None
+    exact_phrase_match = any(item.exact_phrase_match for item in results)
+    matched_term_count = max(
+        (len(item.matched_terms) for item in results),
+        default=0,
+    )
+    has_intent = bool(route.intents)
+    intent_section_match = has_intent and any(
+        item.section_relevant for item in results
+    )
+
+    # These thresholds intentionally use raw, non-ranked scores. They are
+    # conservative enough to stop weak top-K fallbacks while retaining broad
+    # paper questions whose intent maps to a suitable section.
+    lexical_evidence = best_lexical >= 0.35 or matched_term_count >= 1
+    strong_lexical = best_lexical >= 1.15 or matched_term_count >= 2
+    semantic_evidence = best_semantic is not None and best_semantic >= 0.50
+    strong_semantic = best_semantic is not None and best_semantic >= 0.70
+    broad_intent_fallback = route.broad_question and intent_section_match
+
+    signals: list[str] = []
+    if lexical_evidence:
+        signals.append(f"BM25 原始分数 {best_lexical:.2f}")
+    if semantic_evidence and best_semantic is not None:
+        signals.append(f"语义原始分数 {best_semantic:.2f}")
+    if exact_phrase_match:
+        signals.append("完整短语匹配")
+    if has_intent:
+        signals.append("已识别问题意图")
+    if intent_section_match:
+        signals.append("命中意图相关章节")
+
+    if (
+        exact_phrase_match
+        or best_lexical >= 1.50
+        or (strong_semantic and (lexical_evidence or intent_section_match))
+        or (strong_lexical and intent_section_match)
+    ):
+        return RetrievalConfidenceAssessment(
+            level="high",
+            reason=(
+                "检索置信度高：候选分块具有充分的绝对匹配信号，"
+                "允许进入回答与证据核验。"
+            ),
+            signals=tuple(signals),
+        )
+
+    if lexical_evidence or semantic_evidence or broad_intent_fallback:
+        return RetrievalConfidenceAssessment(
+            level="medium",
+            reason=(
+                "检索置信度中：已找到可用候选，但仍会通过后续原文证据核验"
+                "限制回答范围。"
+            ),
+            signals=tuple(signals),
+        )
+
+    return RetrievalConfidenceAssessment(
+        level="low",
+        reason=(
+            "检索置信度低：未达到最低的 BM25 或语义匹配阈值，"
+            "也没有命中可支撑该问题的意图章节。"
+        ),
+        signals=tuple(signals),
+    )
+
+
 def retrieve_chunks(
     chunks: list[PaperChunk],
     query: str,
@@ -412,8 +514,9 @@ def retrieve_chunks(
     if not candidates or not query_tokens:
         return []
 
-    preferred_sections = {section} if section is not None else set(route.preferred_sections)
-    preferred_sections.update(infer_sections(query))
+    route_sections = set(route.preferred_sections)
+    route_sections.update(infer_sections(query))
+    preferred_sections = {section} if section is not None else set(route_sections)
     document_tokens = [tokenize(f"{chunk.section or ''} {chunk.text}") for chunk in candidates]
     token_sets = {chunk.chunk_id: set(tokens) for chunk, tokens in zip(candidates, document_tokens)}
     average_length = sum(map(len, document_tokens)) / max(1, len(document_tokens))
@@ -471,6 +574,7 @@ def retrieve_chunks(
         lexical = lexical_normalized.get(chunk_id, 0.0)
         semantic = semantic_normalized.get(chunk_id, 0.0)
         section_prior = 1.0 if _section_key(chunk) in preferred_sections else 0.0
+        section_relevant = _section_key(chunk) in route_sections
         position_prior = 1.0 / (1.0 + 0.12 * max(0, chunk.page_start - 1))
         exact = 1.0 if exact_by_chunk[chunk_id] else 0.0
         if has_semantic:
@@ -503,6 +607,8 @@ def retrieve_chunks(
                 semantic_score=semantic_values.get(chunk_id) if has_semantic else None,
                 retrieval_reasons=tuple(reasons) or ("低相关度兜底",),
                 low_confidence=low_confidence,
+                exact_phrase_match=bool(exact),
+                section_relevant=section_relevant,
             )
         )
 

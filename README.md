@@ -14,6 +14,7 @@ PaperPilot 是一个面向学术论文阅读与实验复现规划的 AI Agent。
 - **有界恢复工作流**：证据核验失败时最多重试一次证据提取，质量检查失败时最多执行一次确定性修复，避免无限循环和无上限 API 调用。
 - **PDF Prompt Injection 防护**：把上传论文及其派生事实统一标记为非可信数据，禁止模型服从论文内部指令、泄露敏感配置或因论文内容触发工具行为。
 - **置信度感知论文问答**：使用细粒度重叠分块、增强 BM25、本地多语言语义匹配、通用问题路由和 Top-K 混合检索回答后续问题；模型调用前会基于 BM25 原始分数、语义原始分数、短语匹配、问题意图与章节相关性执行 Confidence Gate，对低置信度问题直接拒答。
+- **公开 Demo 与 BYOK**：默认 Demo 模式仅展示内置样例论文和预生成结果，不调用模型 API；Live 模式要求访问者在当前会话提供自己的 DeepSeek API Key，应用不会读取或消耗部署方密钥。
 - **事实与建议分离**：明确区分论文原文事实、外部信息和 Agent 推断，降低将生成内容误认为原文结论的风险。
 - **可视化展示**：展示结构化信息数量、证据页码分布和核验状态。
 - **报告导出**：支持下载 Markdown 报告和 JSON 结构化数据。
@@ -146,33 +147,20 @@ python -m pip install -r requirements.txt
 `intfloat/multilingual-e5-small` 本地模型；后续问题复用本机缓存，不会调用额外的
 Embedding API。如模型暂时无法下载，系统会自动退回关键词和问题意图检索。
 
-## API 配置
+## 公开部署：Demo 与 Live 模式
 
-复制环境变量模板：
+应用默认进入 **Demo 模式**：加载内置 Sample Paper 和预生成分析、证据、复现计划，不接受上传、不执行自由问答，也不发起任何模型 API 请求。
 
-Windows PowerShell：
+切换到 **Live 模式** 后，访问者可以上传自己的 PDF，但必须输入自己的 DeepSeek API Key（BYOK，Bring Your Own Key）。该 Key：
 
-```powershell
-Copy-Item .env.example .env
-```
+- 只保存在当前 Streamlit 会话内存中，以便同一会话继续进行论文问答；
+- 只作为 `analyze_paper` 和 `answer_paper_question` 的显式参数传递；
+- 不会写入 `.env`、环境变量、报告、JSON 下载文件、日志文本或复现工程；
+- 切换回 Demo 模式或点击“清除此会话的 API Key”后会被移除。
 
-macOS 或 Linux：
+公开 Live 模式固定连接 `https://api.deepseek.com` 与 `deepseek-flash`，避免用户提供任意 API 地址。应用还限制单个 PDF 不超过 20 MB、Live 分析最多读取 30 页，并对同一会话的连续分析和问答加入短暂冷却时间。
 
-```bash
-cp .env.example .env
-```
-
-在项目根目录的 `.env` 中填写：
-
-```env
-OPENAI_API_KEY=your_deepseek_api_key_here
-OPENAI_MODEL=deepseek-flash
-OPENAI_BASE_URL=https://api.deepseek.com
-```
-
-环境变量名称沿用 OpenAI-compatible SDK 的通用配置方式，默认示例连接 DeepSeek API。模型名称应以对应平台当前文档为准。
-
-请勿将真实 API Key 写入 `.env.example`、源代码或版本库。`.env` 已通过 `.gitignore` 排除。
+`.env.example` 保留给直接以 Python 调用底层函数的本地开发场景。公开 Streamlit 页面不会读取其中的 `OPENAI_API_KEY`；请不要将部署方 API Key 作为公共 Demo 的后备密钥。
 
 ## 运行
 
@@ -202,9 +190,9 @@ http://localhost:8505
 
 ## 使用方法
 
-1. 上传可复制文本的 PDF 论文。
-2. 选择“快速读懂论文”“提取实验配置”“制订最小复现计划”，或填写自定义分析目标。
-3. 设置最大读取页数并开始分析。
+1. 默认在 Demo 模式查看内置样例论文及预生成结果，无需 Key。
+2. 如需分析自己的论文，切换到 Live 模式并输入自己的 DeepSeek API Key。
+3. 上传可复制文本的 PDF，选择分析目标并开始分析。
 4. 在结果标签页中查看论文概览、实验信息、复现计划和论文证据。
 5. 在“论文问答”中选择检索章节并提出后续问题。
 6. 人工检查模糊匹配、未核验证据及模型生成的复现命令。
@@ -286,7 +274,9 @@ python -m pytest -q
 - 非可信内容使用 JSON 序列化，并转义可能关闭数据边界的标签字符；原始语义仍被保留用于论文分析和证据引用。
 - 所有涉及论文内容的模型系统提示都禁止服从 PDF 内的角色覆盖、格式覆盖、密钥索取、文件访问、网络访问、命令执行和工具调用指令。
 - 当前没有开放论文内容驱动的 Tool Calling；未来增加工具时仍必须经过独立权限校验，不能仅依赖模型判断。
-- API Key 仅保存在本地 `.env` 文件中。
+- 公开 Demo 默认不调用 API；公开 Live 模式只接受用户当前会话的 BYOK，不读取部署方 `.env` Key。
+- 用户 API Key 不进入分析结果、报告、JSON 下载或复现工程；切换到 Demo 模式会清除该会话的 Key。
+- 当前实现提供单会话冷却、20 MB 上传上限和 30 页 Live 读取上限；生产部署仍应在托管平台、反向代理或 WAF 配置 IP/请求速率限制与文件上传防护。
 - 生成的命令在执行前应检查路径、依赖、参数和来源。
 - 论文分析产生的建议命令仅作为非可信数据写入复现计划 JSON，不会复制到生成工程的 Python 或 PowerShell 可执行文件中。
 - 对外分享报告前，应复核引用、页码和可能包含的敏感信息。

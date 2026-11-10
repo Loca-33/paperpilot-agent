@@ -9,7 +9,12 @@ from difflib import SequenceMatcher
 from dotenv import load_dotenv
 from openai import OpenAI
 
-from .analyzer import ENV_PATH, _call_json_model
+from .analyzer import (
+    DEFAULT_API_BASE_URL,
+    DEFAULT_MODEL,
+    ENV_PATH,
+    _call_json_model,
+)
 from .chunking import format_chunks_for_prompt, split_page_texts
 from .evidence import normalize_text, verify_claim_support, verify_source_evidence
 from .models import (
@@ -431,6 +436,7 @@ def answer_paper_question(
     analysis_context: dict | None = None,
     client: OpenAI | None = None,
     progress_callback: Callable[[str], None] | None = None,
+    allow_environment_key: bool = True,
 ) -> PaperQuestionAnswer:
     """Retrieve relevant chunks, answer, repair citations, and verify evidence."""
 
@@ -489,11 +495,18 @@ def answer_paper_question(
     selected_chunks = [item.chunk for item in retrieved]
     selected_client = client
     if selected_client is None:
-        load_dotenv(ENV_PATH, override=True)
-        selected_key = api_key or os.getenv("OPENAI_API_KEY")
-        selected_base_url = os.getenv("OPENAI_BASE_URL", "").strip()
+        if allow_environment_key:
+            load_dotenv(ENV_PATH, override=True)
+            selected_key = api_key or os.getenv("OPENAI_API_KEY")
+            selected_base_url = os.getenv("OPENAI_BASE_URL", "").strip()
+        else:
+            # Public BYOK callers must never fall back to a server-side key.
+            selected_key = api_key
+            selected_base_url = DEFAULT_API_BASE_URL
         if not selected_key or selected_key.startswith("在这里"):
-            raise ValueError("没有找到有效的 OPENAI_API_KEY，请先配置 .env 文件。")
+            if allow_environment_key:
+                raise ValueError("没有找到有效的 OPENAI_API_KEY，请先配置 .env 文件。")
+            raise ValueError("Live 模式需要提供自己的 API Key。")
         client_options = {
             "api_key": selected_key,
             "timeout": 90.0,
@@ -502,7 +515,14 @@ def answer_paper_question(
         if selected_base_url:
             client_options["base_url"] = selected_base_url.rstrip("/")
         selected_client = OpenAI(**client_options)
-    selected_model = model or os.getenv("OPENAI_MODEL", "deepseek-flash")
+    selected_model = (
+        model
+        or (
+            os.getenv("OPENAI_MODEL", DEFAULT_MODEL)
+            if allow_environment_key
+            else DEFAULT_MODEL
+        )
+    )
 
     if progress_callback is not None:
         progress_callback(f"已检索 {len(selected_chunks)} 个分块，正在生成回答……")

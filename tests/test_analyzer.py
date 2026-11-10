@@ -172,6 +172,74 @@ def test_analyze_paper_uses_deepseek_responses_json_schema(monkeypatch):
     assert "程序核验后的证据" in captured["requests"][2]["input"]
 
 
+def test_public_byok_analysis_never_falls_back_to_environment_key(monkeypatch) -> None:
+    captured = {"requests": []}
+
+    class FakeOpenAI:
+        def __init__(self, **options):
+            captured["client_options"] = options
+            self.responses = SimpleNamespace(create=self.create_response)
+
+        @staticmethod
+        def create_response(**options):
+            captured["requests"].append(options)
+            schema_name = options["text"]["format"]["name"]
+            payload = {
+                "PaperFactExtraction": fact_response,
+                "ClaimSupportVerification": claim_support_response,
+                "ReproductionPlan": plan_response,
+            }[schema_name]()
+            return SimpleNamespace(
+                status="completed",
+                incomplete_details=None,
+                error=None,
+                output_text=json.dumps(payload, ensure_ascii=False),
+            )
+
+    monkeypatch.setattr(analyzer, "OpenAI", FakeOpenAI)
+    monkeypatch.setattr(
+        analyzer,
+        "load_dotenv",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("Public BYOK must not read .env")
+        ),
+    )
+    monkeypatch.setenv("OPENAI_API_KEY", "deployment-owner-key")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://unexpected.example")
+
+    analyzer.analyze_paper(
+        "[PAGE 1]\nPaper text",
+        "Summarize",
+        api_key="visitor-session-key",
+        allow_environment_key=False,
+    )
+
+    assert captured["client_options"]["api_key"] == "visitor-session-key"
+    assert captured["client_options"]["base_url"] == analyzer.DEFAULT_API_BASE_URL
+    assert all(
+        request["model"] == analyzer.DEFAULT_MODEL
+        for request in captured["requests"]
+    )
+
+
+def test_public_byok_analysis_requires_an_explicit_key(monkeypatch) -> None:
+    monkeypatch.setattr(
+        analyzer,
+        "load_dotenv",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("Public BYOK must not read .env")
+        ),
+    )
+    monkeypatch.setenv("OPENAI_API_KEY", "deployment-owner-key")
+
+    with pytest.raises(ValueError, match="Live 模式需要提供自己的 API Key"):
+        analyzer.analyze_paper(
+            "[PAGE 1]\nPaper text",
+            "Summarize",
+            allow_environment_key=False,
+        )
+
+
 def test_analyze_paper_rejects_invalid_structured_json(monkeypatch):
     class FakeOpenAI:
         def __init__(self, **options):

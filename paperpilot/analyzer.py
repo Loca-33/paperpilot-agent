@@ -23,6 +23,8 @@ from .prompt_security import guarded_system_prompt, untrusted_document_block
 
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 ModelT = TypeVar("ModelT", bound=BaseModel)
+DEFAULT_MODEL = "deepseek-flash"
+DEFAULT_API_BASE_URL = "https://api.deepseek.com"
 MODEL_MAX_OUTPUT_TOKENS = 16_384
 MODEL_RECOVERY_MAX_OUTPUT_TOKENS = 32_768
 PLANNING_EVIDENCE_LIMIT = 40
@@ -354,16 +356,26 @@ def analyze_paper(
     api_key: str | None = None,
     chunks: list[PaperChunk] | tuple[PaperChunk, ...] | None = None,
     progress_callback: Callable[[str], None] | None = None,
+    allow_environment_key: bool = True,
 ) -> tuple[PaperAnalysis, bool]:
     """Run the LangGraph analysis workflow behind the stable public API."""
 
-    load_dotenv(ENV_PATH, override=True)
-    selected_key = api_key or os.getenv("OPENAI_API_KEY")
-    selected_model = model or os.getenv("OPENAI_MODEL", "deepseek-flash")
-    selected_base_url = os.getenv("OPENAI_BASE_URL", "").strip()
+    if allow_environment_key:
+        load_dotenv(ENV_PATH, override=True)
+        selected_key = api_key or os.getenv("OPENAI_API_KEY")
+        selected_model = model or os.getenv("OPENAI_MODEL", DEFAULT_MODEL)
+        selected_base_url = os.getenv("OPENAI_BASE_URL", "").strip()
+    else:
+        # Public BYOK callers must never fall back to the deployment owner's
+        # environment key, even if one is configured on the server.
+        selected_key = api_key
+        selected_model = model or DEFAULT_MODEL
+        selected_base_url = DEFAULT_API_BASE_URL
 
     if not selected_key or selected_key.startswith("在这里"):
-        raise ValueError("没有找到有效的 OPENAI_API_KEY，请先配置 .env 文件。")
+        if allow_environment_key:
+            raise ValueError("没有找到有效的 OPENAI_API_KEY，请先配置 .env 文件。")
+        raise ValueError("Live 模式需要提供自己的 API Key。")
     if not paper_text.strip():
         raise ValueError("论文文本为空。")
 

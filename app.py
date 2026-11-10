@@ -1,14 +1,13 @@
 """Streamlit user interface for PaperPilot MVP."""
 
 import json
-import os
-from pathlib import Path
+import time
 
 import streamlit as st
-from dotenv import load_dotenv
 
-from paperpilot.analyzer import analyze_paper
+from paperpilot.analyzer import DEFAULT_MODEL, analyze_paper
 from paperpilot.chunking import build_qa_chunks
+from paperpilot.demo import build_demo_session_payload
 from paperpilot.models import PaperChunk
 from paperpilot.pdf_reader import extract_pdf_text
 from paperpilot.qa import answer_paper_question
@@ -27,9 +26,6 @@ from paperpilot.ui import (
     sort_evidence_by_page,
 )
 
-
-ENV_PATH = Path(__file__).resolve().parent / ".env"
-load_dotenv(ENV_PATH, override=True)
 
 st.set_page_config(
     page_title="PaperPilot｜论文阅读与复现计划",
@@ -74,136 +70,270 @@ SECTION_LABELS = {
     "references": "参考文献",
 }
 
+DEMO_MODE = "demo"
+LIVE_MODE = "live"
+MAX_LIVE_PAGES = 30
+ANALYSIS_COOLDOWN_SECONDS = 20
+QA_COOLDOWN_SECONDS = 8
+_RESULT_STATE_KEYS = (
+    "analysis",
+    "analysis_mode",
+    "was_trimmed",
+    "report",
+    "paper_text",
+    "paper_chunks",
+    "paper_qa_chunks",
+    "paper_qa_history",
+    "extraction_summary",
+    "result_tab",
+)
+_QA_WIDGET_KEYS = (
+    "paper_qa_question",
+    "paper_qa_section",
+    "paper_qa_top_k",
+)
+
+
+def _clear_analysis_state() -> None:
+    """Clear paper-derived state before switching between demo and live data."""
+
+    for key in list(st.session_state):
+        if key.startswith("repro_done_"):
+            del st.session_state[key]
+    for key in (*_RESULT_STATE_KEYS, *_QA_WIDGET_KEYS):
+        st.session_state.pop(key, None)
+
+
+def _load_demo_result() -> None:
+    """Load local pre-generated data; this function never calls a model API."""
+
+    _clear_analysis_state()
+    st.session_state.update(build_demo_session_payload())
+    st.session_state["result_tab"] = "论文概览"
+
+
+def _store_live_result(
+    analysis,
+    was_trimmed: bool,
+    paper_text: str,
+    analysis_chunks: list[PaperChunk] | tuple[PaperChunk, ...],
+    qa_chunks: list[PaperChunk],
+    extraction_summary: dict[str, int | str],
+) -> None:
+    """Store only paper-derived output, never the Live Mode API key."""
+
+    _clear_analysis_state()
+    st.session_state["result_tab"] = "论文概览"
+    st.session_state["analysis"] = analysis.model_dump()
+    st.session_state["analysis_mode"] = LIVE_MODE
+    st.session_state["was_trimmed"] = was_trimmed
+    st.session_state["report"] = analysis_to_markdown(analysis, was_trimmed)
+    st.session_state["paper_text"] = paper_text
+    st.session_state["paper_chunks"] = [
+        chunk.model_dump() for chunk in analysis_chunks
+    ]
+    st.session_state["paper_qa_chunks"] = [
+        chunk.model_dump() for chunk in qa_chunks
+    ]
+    st.session_state["paper_qa_history"] = []
+    st.session_state["extraction_summary"] = extraction_summary
+
+
+def _remaining_cooldown(state_key: str, seconds: int) -> int:
+    last_request = st.session_state.get(state_key)
+    if not isinstance(last_request, (int, float)):
+        return 0
+    return max(0, int(seconds - (time.monotonic() - last_request) + 0.999))
+
+
+def _clear_live_key() -> None:
+    st.session_state.pop("live_api_key", None)
+
 
 render_hero()
 render_workflow_steps()
 
+live_api_key = ""
 with st.sidebar:
-    st.header("分析设置")
-    max_pages = st.slider(
-        "最多读取页数",
-        min_value=5,
-        max_value=60,
-        value=20,
-        step=5,
-        help="页数越多，分析时间和 API 消耗通常越高。第一次建议选择 10～20 页。",
+    st.header("运行模式")
+    mode = st.radio(
+        "选择运行模式",
+        options=[DEMO_MODE, LIVE_MODE],
+        format_func=lambda value: (
+            "Demo 模式（无需 API Key）"
+            if value == DEMO_MODE
+            else "Live 模式（使用自己的 API Key）"
+        ),
+        key="paperpilot_mode",
     )
+    previous_mode = st.session_state.get("_previous_paperpilot_mode")
+    if previous_mode is not None and previous_mode != mode:
+        _clear_analysis_state()
+        st.session_state.pop("live_pdf_upload", None)
+        st.session_state.pop("live_goal", None)
+        st.session_state.pop("live_custom_goal", None)
+        st.session_state.pop("live_max_pages", None)
+        if mode == DEMO_MODE:
+            _clear_live_key()
+            st.session_state.pop("live_last_analysis_at", None)
+            st.session_state.pop("live_last_qa_at", None)
+    st.session_state["_previous_paperpilot_mode"] = mode
 
-    with st.expander("高级设置", expanded=False):
-        model = st.text_input(
-            "模型名称",
-            value=os.getenv("OPENAI_MODEL", "deepseek-flash"),
-            help="填写 DeepSeek API 文档提供的准确模型名称。",
-        )
-        api_base_url = os.getenv("OPENAI_BASE_URL", "https://api.deepseek.com").rstrip("/")
-        st.caption(f"API 地址：{api_base_url}")
-
-    if os.getenv("OPENAI_API_KEY"):
-        st.success("API 已连接到项目配置")
+    if mode == DEMO_MODE:
+        st.success("Demo 使用内置样例和预生成结果，不调用任何模型 API。")
+        st.caption("样例论文为产品演示数据，不代表真实发表论文。")
+        if st.button("重新加载内置 Sample Paper", width="stretch"):
+            _load_demo_result()
     else:
-        st.error("没有读取到 API Key，请检查项目根目录的 .env")
+        st.warning("Live 模式只使用你在当前会话提供的 DeepSeek API Key。")
+        live_api_key = st.text_input(
+            "你的 DeepSeek API Key",
+            type="password",
+            key="live_api_key",
+            help="仅保存在当前 Streamlit 会话内存中；不会写入 .env、报告或下载文件。",
+        ).strip()
+        st.button(
+            "清除此会话的 API Key",
+            on_click=_clear_live_key,
+            width="stretch",
+        )
+        max_pages = st.slider(
+            "最多读取页数",
+            min_value=5,
+            max_value=MAX_LIVE_PAGES,
+            value=20,
+            step=5,
+            key="live_max_pages",
+            help="公开 Live 模式最多读取 30 页，以控制单次资源消耗。",
+        )
+        st.caption(f"模型：{DEFAULT_MODEL}｜API：https://api.deepseek.com")
 
     st.info("PaperPilot 只生成阅读与复现计划，不会自动执行论文代码。")
 
-st.subheader("第 1 步：上传论文")
-uploaded_file = st.file_uploader(
-    "选择论文 PDF",
-    type=["pdf"],
-    help="推荐上传 5～30 页且文字可以选中复制的 PDF；扫描版暂不支持。",
-)
-if uploaded_file is not None:
-    file_size_mb = uploaded_file.size / (1024 * 1024)
-    st.success(f"已选择：{uploaded_file.name}（{file_size_mb:.2f} MB）")
-else:
-    st.caption("推荐上传 5～30 页的文本型 PDF；复杂扫描件和加密文件暂不支持。")
+if mode == DEMO_MODE and "analysis" not in st.session_state:
+    _load_demo_result()
 
-st.subheader("第 2 步：选择分析目标")
-selected_goal = st.radio(
-    "分析目标",
-    options=list(GOAL_PRESETS),
-    index=2,
-    horizontal=True,
-    label_visibility="collapsed",
-)
-
-if selected_goal == "自定义目标":
-    user_goal = st.text_area(
-        "你希望复现什么？",
-        placeholder="例如：重点分析消融实验，并设计一个只使用 CPU 的最小复现方案。",
-        height=110,
+if mode == LIVE_MODE:
+    live_api_key = st.session_state.get("live_api_key", "").strip()
+    st.subheader("第 1 步：上传论文")
+    uploaded_file = st.file_uploader(
+        "选择论文 PDF",
+        type=["pdf"],
+        key="live_pdf_upload",
+        help="公开 Live 模式最多读取 30 页；扫描版暂不支持。",
     )
+    if uploaded_file is not None:
+        file_size_mb = uploaded_file.size / (1024 * 1024)
+        st.success(f"已选择：{uploaded_file.name}（{file_size_mb:.2f} MB）")
+    else:
+        st.caption("推荐上传 5～30 页的文本型 PDF；复杂扫描件和加密文件暂不支持。")
+
+    st.subheader("第 2 步：选择分析目标")
+    selected_goal = st.radio(
+        "分析目标",
+        options=list(GOAL_PRESETS),
+        index=2,
+        horizontal=True,
+        label_visibility="collapsed",
+        key="live_goal",
+    )
+    if selected_goal == "自定义目标":
+        user_goal = st.text_area(
+            "你希望复现什么？",
+            placeholder="例如：重点分析消融实验，并设计一个只使用 CPU 的最小复现方案。",
+            height=110,
+            key="live_custom_goal",
+        )
+    else:
+        user_goal = GOAL_PRESETS[selected_goal]
+        st.info(user_goal)
+
+    analysis_wait_seconds = _remaining_cooldown(
+        "live_last_analysis_at",
+        ANALYSIS_COOLDOWN_SECONDS,
+    )
+    st.subheader("第 3 步：生成报告")
+    analyze_clicked = st.button(
+        "开始分析论文",
+        type="primary",
+        width="stretch",
+        disabled=(
+            uploaded_file is None
+            or not live_api_key
+            or analysis_wait_seconds > 0
+        ),
+    )
+    if not live_api_key:
+        st.caption("输入自己的 DeepSeek API Key 后才可开始 Live 分析。")
+    elif analysis_wait_seconds:
+        st.caption(f"为保护服务资源，请在 {analysis_wait_seconds} 秒后再次发起分析。")
+    elif uploaded_file is None:
+        st.caption("上传 PDF 后即可开始分析。")
+
+    if analyze_clicked:
+        # Keep the guard in code as well as in the disabled UI state.
+        if uploaded_file is None or not live_api_key:
+            st.error("Live 模式需要同时提供 PDF 和自己的 API Key。")
+        elif _remaining_cooldown(
+            "live_last_analysis_at",
+            ANALYSIS_COOLDOWN_SECONDS,
+        ):
+            st.warning("请稍后再试，以保护公共演示资源。")
+        else:
+            st.session_state["live_last_analysis_at"] = time.monotonic()
+            try:
+                with st.status("正在读取论文……", expanded=True) as status:
+                    extracted = extract_pdf_text(
+                        uploaded_file.getvalue(),
+                        max_pages=max_pages,
+                    )
+                    qa_index_chunks = build_qa_chunks(extracted.text)
+                    st.write(
+                        f"已读取 {extracted.analyzed_pages}/{extracted.total_pages} 页，"
+                        f"提取 {extracted.character_count:,} 个字符，"
+                        f"识别 {len(extracted.chunks)} 个分析分块和 "
+                        f"{len(qa_index_chunks)} 个问答分块。"
+                    )
+
+                    def update_pipeline_status(message: str) -> None:
+                        status.update(label=message)
+                        st.write(message)
+
+                    analysis, was_trimmed = analyze_paper(
+                        paper_text=extracted.text,
+                        user_goal=user_goal,
+                        model=DEFAULT_MODEL,
+                        api_key=live_api_key,
+                        chunks=extracted.chunks,
+                        progress_callback=update_pipeline_status,
+                        allow_environment_key=False,
+                    )
+                    _store_live_result(
+                        analysis,
+                        was_trimmed,
+                        extracted.text,
+                        extracted.chunks,
+                        qa_index_chunks,
+                        {
+                            "analyzed_pages": extracted.analyzed_pages,
+                            "total_pages": extracted.total_pages,
+                            "character_count": extracted.character_count,
+                            "chunk_count": len(extracted.chunks),
+                            "file_name": uploaded_file.name,
+                        },
+                    )
+                    status.update(label="分析完成", state="complete", expanded=False)
+            except (ValueError, RuntimeError) as exc:
+                st.error(str(exc))
+            except Exception:
+                st.error("出现未预期错误，请查看终端日志并确认依赖安装完整。")
+                raise
 else:
-    user_goal = GOAL_PRESETS[selected_goal]
-    st.info(user_goal)
-
-st.subheader("第 3 步：生成报告")
-analyze_clicked = st.button(
-    "开始分析论文",
-    type="primary",
-    width="stretch",
-    disabled=uploaded_file is None,
-)
-
-if uploaded_file is None:
-    st.caption("上传 PDF 后即可开始分析。")
-
-if analyze_clicked:
-    try:
-        with st.status("正在读取论文……", expanded=True) as status:
-            extracted = extract_pdf_text(uploaded_file.getvalue(), max_pages=max_pages)
-            qa_index_chunks = build_qa_chunks(extracted.text)
-            st.write(
-                f"已读取 {extracted.analyzed_pages}/{extracted.total_pages} 页，"
-                f"提取 {extracted.character_count:,} 个字符，"
-                f"识别 {len(extracted.chunks)} 个分析分块和 "
-                f"{len(qa_index_chunks)} 个问答分块。"
-            )
-
-            def update_pipeline_status(message: str) -> None:
-                status.update(label=message)
-                st.write(message)
-
-            analysis, was_trimmed = analyze_paper(
-                paper_text=extracted.text,
-                user_goal=user_goal,
-                model=model,
-                chunks=extracted.chunks,
-                progress_callback=update_pipeline_status,
-            )
-            for key in list(st.session_state):
-                if key.startswith("repro_done_"):
-                    del st.session_state[key]
-            for key in (
-                "paper_qa_question",
-                "paper_qa_section",
-                "paper_qa_top_k",
-            ):
-                st.session_state.pop(key, None)
-            st.session_state["result_tab"] = "论文概览"
-            st.session_state["analysis"] = analysis.model_dump()
-            st.session_state["was_trimmed"] = was_trimmed
-            st.session_state["report"] = analysis_to_markdown(analysis, was_trimmed)
-            st.session_state["paper_text"] = extracted.text
-            st.session_state["paper_chunks"] = [
-                chunk.model_dump() for chunk in extracted.chunks
-            ]
-            st.session_state["paper_qa_chunks"] = [
-                chunk.model_dump() for chunk in qa_index_chunks
-            ]
-            st.session_state["paper_qa_history"] = []
-            st.session_state["extraction_summary"] = {
-                "analyzed_pages": extracted.analyzed_pages,
-                "total_pages": extracted.total_pages,
-                "character_count": extracted.character_count,
-                "chunk_count": len(extracted.chunks),
-                "file_name": uploaded_file.name,
-            }
-            status.update(label="分析完成", state="complete", expanded=False)
-    except (ValueError, RuntimeError) as exc:
-        st.error(str(exc))
-    except Exception:
-        st.error("出现未预期错误，请查看终端日志并确认依赖安装完整。")
-        raise
+    st.subheader("Demo 模式：内置 Sample Paper")
+    st.info(
+        "页面展示的是本地预生成的分析结果、证据和复现计划。"
+        "Demo 不接受上传、不会调用模型，也不会消耗部署方 API 额度。"
+    )
 
 if "analysis" in st.session_state:
     st.divider()
@@ -215,6 +345,8 @@ if "analysis" in st.session_state:
     total_pages = extraction.get("total_pages", analyzed_pages)
 
     st.header("分析结果")
+    if st.session_state.get("analysis_mode") == DEMO_MODE:
+        st.caption("当前展示内置 Sample Paper 的预生成结果；未调用 API。")
     render_result_header(data, analyzed_pages, total_pages)
 
     if st.session_state.get("was_trimmed"):
@@ -352,11 +484,17 @@ if "analysis" in st.session_state:
                 st.caption(item["quote"])
 
     with tab_qa:
-        st.info(
-            "首次分析使用 LangGraph 多节点工作流；本页单独使用细粒度问答分块、"
-            "BM25、多语言语义匹配、问题意图和 Top-K 混合检索。"
-            "低置信度检索会在调用模型前被拒答。"
-        )
+        if mode == DEMO_MODE:
+            st.info(
+                "Demo 模式仅展示预生成分析结果，已关闭自由问答，"
+                "因此不会调用模型或消耗部署方 API。切换到 Live 模式并提供自己的 API Key 后可提问。"
+            )
+        else:
+            st.info(
+                "首次分析使用 LangGraph 多节点工作流；本页单独使用细粒度问答分块、"
+                "BM25、多语言语义匹配、问题意图和 Top-K 混合检索。"
+                "低置信度检索会在调用模型前被拒答。"
+            )
         stored_paper_text = st.session_state.get("paper_text", "")
         stored_chunk_data = st.session_state.get("paper_qa_chunks") or []
         if not stored_chunk_data and stored_paper_text:
@@ -374,6 +512,11 @@ if "analysis" in st.session_state:
             detected_sections = sorted(
                 {chunk.section for chunk in qa_chunks if chunk.section}
             )
+            qa_wait_seconds = (
+                _remaining_cooldown("live_last_qa_at", QA_COOLDOWN_SECONDS)
+                if mode == LIVE_MODE
+                else 0
+            )
             with st.form("paper_qa_form", clear_on_submit=False):
                 qa_question = st.text_input(
                     "向论文提问",
@@ -382,6 +525,7 @@ if "analysis" in st.session_state:
                         "Table 3 说明什么？学习率是多少？"
                     ),
                     key="paper_qa_question",
+                    disabled=mode == DEMO_MODE,
                 )
                 section_column, top_k_column = st.columns([1.4, 0.6])
                 with section_column:
@@ -394,6 +538,7 @@ if "analysis" in st.session_state:
                             else SECTION_LABELS.get(value, value)
                         ),
                         key="paper_qa_section",
+                        disabled=mode == DEMO_MODE,
                     )
                 with top_k_column:
                     selected_top_k = st.select_slider(
@@ -401,14 +546,29 @@ if "analysis" in st.session_state:
                         options=[3, 5, 8],
                         value=5,
                         key="paper_qa_top_k",
+                        disabled=mode == DEMO_MODE,
                     )
                 ask_clicked = st.form_submit_button(
                     "检索并回答",
                     type="primary",
                     width="stretch",
+                    disabled=(
+                        mode == DEMO_MODE
+                        or not live_api_key
+                        or qa_wait_seconds > 0
+                    ),
                 )
 
-            if ask_clicked:
+            if mode == LIVE_MODE and qa_wait_seconds:
+                st.caption(f"为保护服务资源，请在 {qa_wait_seconds} 秒后再次提问。")
+
+            if (
+                ask_clicked
+                and mode == LIVE_MODE
+                and live_api_key
+                and _remaining_cooldown("live_last_qa_at", QA_COOLDOWN_SECONDS) == 0
+            ):
+                st.session_state["live_last_qa_at"] = time.monotonic()
                 qa_status = st.status("正在准备论文问答……", expanded=True)
                 try:
                     def update_qa_status(message: str) -> None:
@@ -420,7 +580,8 @@ if "analysis" in st.session_state:
                         question=qa_question,
                         paper_text=stored_paper_text,
                         chunks=qa_chunks,
-                        model=model,
+                        model=DEFAULT_MODEL,
+                        api_key=live_api_key,
                         section=(
                             None
                             if selected_section == "__all__"
@@ -429,6 +590,7 @@ if "analysis" in st.session_state:
                         top_k=selected_top_k,
                         analysis_context=data,
                         progress_callback=update_qa_status,
+                        allow_environment_key=False,
                     )
                     st.session_state.setdefault("paper_qa_history", []).append(
                         {

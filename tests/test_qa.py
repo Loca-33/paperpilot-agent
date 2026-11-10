@@ -90,6 +90,71 @@ def test_question_answer_repairs_page_and_marks_verified_support(monkeypatch) ->
     assert progress[-1] == "论文问答完成。"
 
 
+def test_public_byok_qa_never_falls_back_to_environment_key(monkeypatch) -> None:
+    captured = {}
+
+    class FakeOpenAI:
+        def __init__(self, **options):
+            captured.update(options)
+
+    monkeypatch.setattr(qa, "OpenAI", FakeOpenAI)
+    monkeypatch.setattr(
+        qa,
+        "load_dotenv",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("Public BYOK must not read .env")
+        ),
+    )
+    monkeypatch.setenv("OPENAI_API_KEY", "deployment-owner-key")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://unexpected.example")
+    monkeypatch.setattr(
+        qa,
+        "_call_json_model",
+        lambda **kwargs: PaperQuestionAnswerDraft(
+            answer="学习率为 0.001。",
+            evidence=[
+                EvidenceDraft(
+                    claim="学习率为 0.001",
+                    page=2,
+                    chunk_id="chunk-002",
+                    quote="The learning rate is 0.001",
+                )
+            ],
+        ),
+    )
+
+    result = qa.answer_paper_question(
+        question="学习率是多少？",
+        paper_text=PAPER_TEXT,
+        chunks=build_paper_chunks(PAPER_TEXT),
+        api_key="visitor-session-key",
+        allow_environment_key=False,
+    )
+
+    assert captured["api_key"] == "visitor-session-key"
+    assert captured["base_url"] == qa.DEFAULT_API_BASE_URL
+    assert "visitor-session-key" not in str(result.model_dump())
+
+
+def test_public_byok_qa_requires_an_explicit_key(monkeypatch) -> None:
+    monkeypatch.setattr(
+        qa,
+        "load_dotenv",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("Public BYOK must not read .env")
+        ),
+    )
+    monkeypatch.setenv("OPENAI_API_KEY", "deployment-owner-key")
+
+    with pytest.raises(ValueError, match="Live 模式需要提供自己的 API Key"):
+        qa.answer_paper_question(
+            question="学习率是多少？",
+            paper_text=PAPER_TEXT,
+            chunks=build_paper_chunks(PAPER_TEXT),
+            allow_environment_key=False,
+        )
+
+
 def test_unverified_quote_is_needs_review_not_insufficient(monkeypatch) -> None:
     monkeypatch.setattr(
         qa,

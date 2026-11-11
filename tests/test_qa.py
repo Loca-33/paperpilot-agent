@@ -136,6 +136,34 @@ def test_public_byok_qa_never_falls_back_to_environment_key(monkeypatch) -> None
     assert "visitor-session-key" not in str(result.model_dump())
 
 
+def test_production_qa_uses_environment_secret_without_loading_dotenv(monkeypatch) -> None:
+    captured = {}
+
+    class StopAfterClient(Exception):
+        pass
+
+    def fake_load_dotenv(*args, **kwargs):
+        raise AssertionError("Production must not read .env")
+
+    def fake_openai(**options):
+        captured.update(options)
+        raise StopAfterClient
+
+    monkeypatch.setattr(qa, "load_dotenv", fake_load_dotenv)
+    monkeypatch.setattr(qa, "OpenAI", fake_openai)
+    monkeypatch.setenv("PAPERPILOT_ENV", "production")
+    monkeypatch.setenv("OPENAI_API_KEY", "environment-secret")
+
+    with pytest.raises(StopAfterClient):
+        qa.answer_paper_question(
+            question="学习率是多少？",
+            paper_text=PAPER_TEXT,
+            chunks=build_paper_chunks(PAPER_TEXT),
+        )
+
+    assert captured["api_key"] == "environment-secret"
+
+
 def test_public_byok_qa_requires_an_explicit_key(monkeypatch) -> None:
     monkeypatch.setattr(
         qa,

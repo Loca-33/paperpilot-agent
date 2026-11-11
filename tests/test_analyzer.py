@@ -127,7 +127,14 @@ def test_analyze_paper_uses_deepseek_responses_json_schema(monkeypatch):
             )
 
     monkeypatch.setattr(analyzer, "OpenAI", FakeOpenAI)
-    monkeypatch.setattr(analyzer, "load_dotenv", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        analyzer,
+        "load_dotenv",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("Production must not read .env")
+        ),
+    )
+    monkeypatch.setenv("PAPERPILOT_ENV", "production")
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setenv("OPENAI_MODEL", "deepseek-flash")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://api.deepseek.com")
@@ -170,6 +177,32 @@ def test_analyze_paper_uses_deepseek_responses_json_schema(monkeypatch):
     assert "论文分块" in captured["requests"][0]["input"]
     assert "claim" in captured["requests"][1]["input"]
     assert "程序核验后的证据" in captured["requests"][2]["input"]
+
+
+def test_local_development_loads_dotenv_without_overriding_environment(monkeypatch) -> None:
+    captured = {}
+
+    class StopAfterClient(Exception):
+        pass
+
+    def fake_load_dotenv(*args, **kwargs):
+        captured["dotenv"] = (args, kwargs)
+        return True
+
+    def fake_openai(**options):
+        captured["client"] = options
+        raise StopAfterClient
+
+    monkeypatch.setattr(analyzer, "load_dotenv", fake_load_dotenv)
+    monkeypatch.setattr(analyzer, "OpenAI", fake_openai)
+    monkeypatch.setenv("PAPERPILOT_ENV", "development")
+    monkeypatch.setenv("OPENAI_API_KEY", "environment-secret")
+
+    with pytest.raises(StopAfterClient):
+        analyzer.analyze_paper("[PAGE 1]\nPaper text", "Summarize")
+
+    assert captured["dotenv"][1]["override"] is False
+    assert captured["client"]["api_key"] == "environment-secret"
 
 
 def test_public_byok_analysis_never_falls_back_to_environment_key(monkeypatch) -> None:

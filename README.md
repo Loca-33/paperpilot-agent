@@ -160,7 +160,16 @@ Embedding API。如模型暂时无法下载，系统会自动退回关键词和�
 
 公开 Live 模式固定连接 `https://api.deepseek.com` 与 `deepseek-flash`，避免用户提供任意 API 地址。应用还限制单个 PDF 不超过 20 MB、Live 分析最多读取 30 页，并对同一会话的连续分析和问答加入短暂冷却时间。
 
-`.env.example` 保留给直接以 Python 调用底层函数的本地开发场景。公开 Streamlit 页面不会读取其中的 `OPENAI_API_KEY`；请不要将部署方 API Key 作为公共 Demo 的后备密钥。
+`.env.example` 仅用于本地开发。应用默认按 `production` 运行，不会自动发现或读取旁边的 `.env`；只有在本地 shell/IDE 中显式设置 `PAPERPILOT_ENV=development`（或 `local`）时，底层函数才会以 `override=False` 读取 `.env`。正式服务器应通过平台的 Environment Variables / Secrets 注入 `OPENAI_API_KEY`、`OPENAI_MODEL` 和 `OPENAI_BASE_URL`，不会读取 `.env` 文件。
+
+PowerShell 本地开发示例：
+
+```powershell
+$env:PAPERPILOT_ENV = "development"
+python -m streamlit run app.py
+```
+
+公开 Streamlit 页面仍不会读取部署方的 `OPENAI_API_KEY`；Live 模式只使用访问者当前会话提供的 BYOK。
 
 ## 运行
 
@@ -275,6 +284,7 @@ python -m pytest -q
 - 所有涉及论文内容的模型系统提示都禁止服从 PDF 内的角色覆盖、格式覆盖、密钥索取、文件访问、网络访问、命令执行和工具调用指令。
 - 当前没有开放论文内容驱动的 Tool Calling；未来增加工具时仍必须经过独立权限校验，不能仅依赖模型判断。
 - 公开 Demo 默认不调用 API；公开 Live 模式只接受用户当前会话的 BYOK，不读取部署方 `.env` Key。
+- 默认运行环境为 `production`，正式服务器只从 Environment Variables / Secrets 读取配置；`.env` 仅在显式本地开发模式下读取。
 - 用户 API Key 不进入分析结果、报告、JSON 下载或复现工程；切换到 Demo 模式会清除该会话的 Key。
 - 当前实现提供单会话冷却、20 MB 上传上限和 30 页 Live 读取上限；生产部署仍应在托管平台、反向代理或 WAF 配置 IP/请求速率限制与文件上传防护。
 - 生成的命令在执行前应检查路径、依赖、参数和来源。

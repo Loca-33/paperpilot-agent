@@ -12,6 +12,7 @@ from openai import OpenAI
 from pydantic import BaseModel, ValidationError
 
 from .chunking import format_chunks_for_prompt
+from .config import is_local_development
 from .models import (
     EvidenceDraft,
     PaperAnalysis,
@@ -361,7 +362,8 @@ def analyze_paper(
     """Run the LangGraph analysis workflow behind the stable public API."""
 
     if allow_environment_key:
-        load_dotenv(ENV_PATH, override=True)
+        if is_local_development():
+            load_dotenv(ENV_PATH, override=False)
         selected_key = api_key or os.getenv("OPENAI_API_KEY")
         selected_model = model or os.getenv("OPENAI_MODEL", DEFAULT_MODEL)
         selected_base_url = os.getenv("OPENAI_BASE_URL", "").strip()
@@ -374,7 +376,10 @@ def analyze_paper(
 
     if not selected_key or selected_key.startswith("在这里"):
         if allow_environment_key:
-            raise ValueError("没有找到有效的 OPENAI_API_KEY，请先配置 .env 文件。")
+            raise ValueError(
+                "没有找到有效的 OPENAI_API_KEY 环境变量；"
+                "本地开发请先设置 PAPERPILOT_ENV=development 后再使用 .env。"
+            )
         raise ValueError("Live 模式需要提供自己的 API Key。")
     if not paper_text.strip():
         raise ValueError("论文文本为空。")

@@ -16,6 +16,7 @@ from .analyzer import (
     _call_json_model,
 )
 from .chunking import format_chunks_for_prompt, split_page_texts
+from .config import is_local_development
 from .evidence import normalize_text, verify_claim_support, verify_source_evidence
 from .models import (
     AnswerClaim,
@@ -496,7 +497,8 @@ def answer_paper_question(
     selected_client = client
     if selected_client is None:
         if allow_environment_key:
-            load_dotenv(ENV_PATH, override=True)
+            if is_local_development():
+                load_dotenv(ENV_PATH, override=False)
             selected_key = api_key or os.getenv("OPENAI_API_KEY")
             selected_base_url = os.getenv("OPENAI_BASE_URL", "").strip()
         else:
@@ -505,7 +507,10 @@ def answer_paper_question(
             selected_base_url = DEFAULT_API_BASE_URL
         if not selected_key or selected_key.startswith("在这里"):
             if allow_environment_key:
-                raise ValueError("没有找到有效的 OPENAI_API_KEY，请先配置 .env 文件。")
+                raise ValueError(
+                    "没有找到有效的 OPENAI_API_KEY 环境变量；"
+                    "本地开发请先设置 PAPERPILOT_ENV=development 后再使用 .env。"
+                )
             raise ValueError("Live 模式需要提供自己的 API Key。")
         client_options = {
             "api_key": selected_key,

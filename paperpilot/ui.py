@@ -4,7 +4,6 @@ from collections import Counter
 from html import escape
 import re
 
-import altair as alt
 import streamlit as st
 
 
@@ -361,22 +360,29 @@ def render_information_chart(data: dict) -> None:
         {"类别": "原文证据", "数量": len(data.get("evidence") or [])},
     ]
     max_value = max((record["数量"] for record in records), default=0)
-    chart = (
-        alt.Chart(alt.Data(values=records))
-        .mark_bar(cornerRadiusEnd=6, color="#3b6fe8")
-        .encode(
-            x=alt.X(
-                "数量:Q",
-                title="提取条目数",
-                scale=alt.Scale(domain=[0, max(1, max_value)]),
-                axis=alt.Axis(tickMinStep=1),
-            ),
-            y=alt.Y("类别:N", title=None, sort=None),
-            tooltip=[alt.Tooltip("类别:N"), alt.Tooltip("数量:Q")],
-        )
-        .properties(height=245, title="结构化信息数量")
+    st.vega_lite_chart(
+        spec={
+            "data": {"values": records},
+            "mark": {"type": "bar", "cornerRadiusEnd": 6, "color": "#3b6fe8"},
+            "encoding": {
+                "x": {
+                    "field": "数量",
+                    "type": "quantitative",
+                    "title": "提取条目数",
+                    "scale": {"domain": [0, max(1, max_value)]},
+                    "axis": {"tickMinStep": 1},
+                },
+                "y": {"field": "类别", "type": "nominal", "title": None, "sort": None},
+                "tooltip": [
+                    {"field": "类别", "type": "nominal"},
+                    {"field": "数量", "type": "quantitative"},
+                ],
+            },
+            "height": 245,
+            "title": "结构化信息数量",
+        },
+        width="stretch",
     )
-    st.altair_chart(chart, width="stretch")
     st.caption("条目数反映模型从论文中提取到的信息数量，不代表论文质量评分。")
 
 
@@ -408,34 +414,44 @@ def render_evidence_chart(evidence: list[dict]) -> None:
         {"页码": page, "来源匹配状态": status, "证据数": count}
         for (page, status), count in sorted(counts.items())
     ]
-    chart = (
-        alt.Chart(alt.Data(values=records))
-        .mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
-        .encode(
-            x=alt.X(
-                "页码:O",
-                title="PDF 页码",
-                sort="ascending",
-                axis=alt.Axis(labelAngle=0),
-            ),
-            y=alt.Y("证据数:Q", title="证据条数", axis=alt.Axis(tickMinStep=1)),
-            color=alt.Color(
-                "来源匹配状态:N",
-                title="来源匹配状态",
-                scale=alt.Scale(
-                    domain=["来源精确匹配", "来源模糊匹配", "来源未找到"],
-                    range=["#16a34a", "#f59e0b", "#dc2626"],
-                ),
-            ),
-            tooltip=[
-                alt.Tooltip("页码:O", title="第几页"),
-                alt.Tooltip("来源匹配状态:N"),
-                alt.Tooltip("证据数:Q"),
-            ],
-        )
-        .properties(height=250, title="来源匹配页码分布")
+    st.vega_lite_chart(
+        spec={
+            "data": {"values": records},
+            "mark": {"type": "bar", "cornerRadiusTopLeft": 4, "cornerRadiusTopRight": 4},
+            "encoding": {
+                "x": {
+                    "field": "页码",
+                    "type": "ordinal",
+                    "title": "PDF 页码",
+                    "sort": "ascending",
+                    "axis": {"labelAngle": 0},
+                },
+                "y": {
+                    "field": "证据数",
+                    "type": "quantitative",
+                    "title": "证据条数",
+                    "axis": {"tickMinStep": 1},
+                },
+                "color": {
+                    "field": "来源匹配状态",
+                    "type": "nominal",
+                    "title": "来源匹配状态",
+                    "scale": {
+                        "domain": ["来源精确匹配", "来源模糊匹配", "来源未找到"],
+                        "range": ["#16a34a", "#f59e0b", "#dc2626"],
+                    },
+                },
+                "tooltip": [
+                    {"field": "页码", "type": "ordinal", "title": "第几页"},
+                    {"field": "来源匹配状态", "type": "nominal"},
+                    {"field": "证据数", "type": "quantitative"},
+                ],
+            },
+            "height": 250,
+            "title": "来源匹配页码分布",
+        },
+        width="stretch",
     )
-    st.altair_chart(chart, width="stretch")
     st.caption("来源匹配只表示 quote 在对应页面的存在程度，不代表 claim 已被论文支持。")
 
     claim_status_labels = {
@@ -460,39 +476,53 @@ def render_evidence_chart(evidence: list[dict]) -> None:
             {"页码": page, "结论支持状态": status, "证据数": count}
             for (page, status), count in sorted(claim_counts.items())
         ]
-        claim_chart = (
-            alt.Chart(alt.Data(values=claim_records))
-            .mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
-            .encode(
-                x=alt.X(
-                    "页码:O",
-                    title="PDF 页码",
-                    sort="ascending",
-                    axis=alt.Axis(labelAngle=0),
-                ),
-                y=alt.Y("证据数:Q", title="证据条数", axis=alt.Axis(tickMinStep=1)),
-                color=alt.Color(
-                    "结论支持状态:N",
-                    title="结论支持状态",
-                    scale=alt.Scale(
-                        domain=[
-                            "结论已支持",
-                            "结论部分支持",
-                            "结论不支持",
-                            "结论待复核",
-                        ],
-                        range=["#16a34a", "#f59e0b", "#dc2626", "#64748b"],
-                    ),
-                ),
-                tooltip=[
-                    alt.Tooltip("页码:O", title="第几页"),
-                    alt.Tooltip("结论支持状态:N"),
-                    alt.Tooltip("证据数:Q"),
-                ],
-            )
-            .properties(height=250, title="结论与原文引用的支持关系")
+        st.vega_lite_chart(
+            spec={
+                "data": {"values": claim_records},
+                "mark": {
+                    "type": "bar",
+                    "cornerRadiusTopLeft": 4,
+                    "cornerRadiusTopRight": 4,
+                },
+                "encoding": {
+                    "x": {
+                        "field": "页码",
+                        "type": "ordinal",
+                        "title": "PDF 页码",
+                        "sort": "ascending",
+                        "axis": {"labelAngle": 0},
+                    },
+                    "y": {
+                        "field": "证据数",
+                        "type": "quantitative",
+                        "title": "证据条数",
+                        "axis": {"tickMinStep": 1},
+                    },
+                    "color": {
+                        "field": "结论支持状态",
+                        "type": "nominal",
+                        "title": "结论支持状态",
+                        "scale": {
+                            "domain": [
+                                "结论已支持",
+                                "结论部分支持",
+                                "结论不支持",
+                                "结论待复核",
+                            ],
+                            "range": ["#16a34a", "#f59e0b", "#dc2626", "#64748b"],
+                        },
+                    },
+                    "tooltip": [
+                        {"field": "页码", "type": "ordinal", "title": "第几页"},
+                        {"field": "结论支持状态", "type": "nominal"},
+                        {"field": "证据数", "type": "quantitative"},
+                    ],
+                },
+                "height": 250,
+                "title": "结论与原文引用的支持关系",
+            },
+            width="stretch",
         )
-        st.altair_chart(claim_chart, width="stretch")
         st.caption(
             "结论支持状态由 claim 与 quote 的语义核验得到；部分支持、 不支持和待复核内容不应当当作确定事实。"
         )

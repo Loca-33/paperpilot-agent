@@ -1,0 +1,24 @@
+[
+  {
+    "case_id": "paper_01_q1",
+    "paper_id": "paper_01",
+    "question": "系统如何核验论文证据？",
+    "relevant_chunk_ids": ["chunk-004"],
+    "expected_answer_points": [
+      "source match",
+      "claim support",
+      "two separate stages"
+    ],
+    "expected_evidence_ids": ["EV-002"],
+    "should_abstain": false
+  },
+  {
+    "case_id": "paper_01_q2",
+    "paper_id": "paper_01",
+    "question": "论文是否报告了真实 GPU 训练成本？",
+    "relevant_chunk_ids": [],
+    "expected_answer_points": [],
+    "expected_evidence_ids": [],
+    "should_abstain": true
+  }
+]

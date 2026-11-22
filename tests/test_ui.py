@@ -48,8 +48,10 @@ def test_evidence_chart_keeps_page_labels_horizontal(monkeypatch) -> None:
 
     monkeypatch.setattr(
         ui.st,
-        "altair_chart",
-        lambda chart, **kwargs: rendered.setdefault("chart", chart),
+        "vega_lite_chart",
+        lambda *args, **kwargs: rendered.setdefault(
+            "chart", kwargs.get("spec", args[0] if args else None)
+        ),
     )
     monkeypatch.setattr(ui.st, "caption", lambda *args, **kwargs: None)
 
@@ -62,5 +64,5 @@ def test_evidence_chart_keeps_page_labels_horizontal(monkeypatch) -> None:
         ]
     )
 
-    chart_spec = rendered["chart"].to_dict()
+    chart_spec = rendered["chart"]
     assert chart_spec["encoding"]["x"]["axis"]["labelAngle"] == 0

@@ -1,0 +1,45 @@
+{
+  "paper_id": "paper_01",
+  "paper_file": "paper_01.pdf",
+  "structured": {
+    "datasets": ["24 synthetic paper excerpts"],
+    "metrics": ["retrieved source passages", "Evidence Coverage"],
+    "baselines": ["keyword-only retrieval"],
+    "experiment_setup": [
+      "24 evaluation questions",
+      "compare keyword-only retrieval with hybrid retrieval"
+    ]
+  },
+  "evidence": [
+    {
+      "id": "EV-001",
+      "page": 1,
+      "quote": "The workflow connects each generated conclusion to a page-labelled source passage.",
+      "claim_support_status": "supported"
+    },
+    {
+      "id": "EV-002",
+      "page": 2,
+      "quote": "It verifies source match and claim support as two separate stages.",
+      "claim_support_status": "supported"
+    },
+    {
+      "id": "EV-003",
+      "page": 3,
+      "quote": "The demonstration uses 24 synthetic paper excerpts. We compare keyword-only retrieval with the hybrid retrieval workflow.",
+      "claim_support_status": "supported"
+    },
+    {
+      "id": "EV-004",
+      "page": 3,
+      "quote": "The hybrid workflow retrieved source passages for 20 of 24 evaluation questions, while keyword-only retrieval retrieved source passages for 14 questions.",
+      "claim_support_status": "supported"
+    }
+  ],
+  "agent": {
+    "workflow_success": true,
+    "evidence_retry_count": 0,
+    "repair_attempted": 0,
+    "repair_successful": 0
+  }
+}

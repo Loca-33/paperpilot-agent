@@ -15,6 +15,7 @@ PaperPilot 是一个面向学术论文阅读与实验复现规划的 AI Agent。
 - **PDF Prompt Injection 防护**：把上传论文及其派生事实统一标记为非可信数据，禁止模型服从论文内部指令、泄露敏感配置或因论文内容触发工具行为。
 - **置信度感知论文问答**：使用细粒度重叠分块、增强 BM25、本地多语言语义匹配、通用问题路由和 Top-K 混合检索回答后续问题；模型调用前会基于 BM25 原始分数、语义原始分数、短语匹配、问题意图与章节相关性执行 Confidence Gate，对低置信度问题直接拒答。
 - **公开 Demo 与 BYOK**：默认 Demo 模式仅展示内置样例论文和预生成结果，不调用模型 API；Live 模式要求访问者在当前会话提供自己的 DeepSeek API Key，应用不会读取或消耗部署方密钥。
+- **离线评测基准**：`evals/` 提供人工 gold 标注、QA case、RAG/证据/结构化抽取/Agent/工程指标和离线汇总脚本；不调用真实 API，也不虚构准确率。
 - **事实与建议分离**：明确区分论文原文事实、外部信息和 Agent 推断，降低将生成内容误认为原文结论的风险。
 - **可视化展示**：展示结构化信息数量、证据页码分布和核验状态。
 - **报告导出**：支持下载 Markdown 报告和 JSON 结构化数据。
@@ -106,6 +107,12 @@ paperpilot-agent/
 │   ├── workspace_generator.py # 只生成、不运行的复现工程 ZIP
 │   └── workflow.py           # LangGraph 节点、条件分支、检查点与恢复
 ├── tests/                    # 本地自动化测试
+├── evals/                    # 人工标注的 PaperPilot Evaluation Benchmark
+│   ├── papers/               # 可合法分发的 benchmark PDF
+│   ├── gold/                 # 每篇论文的 gold JSON
+│   ├── qa_cases.json         # QA 与检索标注
+│   ├── metrics.py            # 离线指标实现
+│   └── run_eval.py           # 评测入口
 ├── .streamlit/config.toml    # Streamlit 配置
 ├── .env.example              # 环境变量示例
 └── requirements.txt          # Python 依赖
@@ -264,6 +271,16 @@ python -m pytest -q
 ```
 
 现有测试不调用真实 API，不消耗 API 额度，覆盖 PDF 文本处理、章节分块、证据核验、Prompt Injection 边界、分析工作流、报告生成、复现工程生成和界面辅助逻辑。
+
+PaperPilot 的离线评测基准位于 `evals/`。先准备人工审核的论文 gold 标注和 predictions JSON，再运行：
+
+```powershell
+Copy-Item evals\predictions.example.json evals\predictions.json
+python -m evals.run_eval --predictions evals/predictions.json
+```
+
+其中 `predictions.example.json` 只是格式模板，实际评测前需要替换为 PaperPilot 的真实输出；评测结果默认写入 `evals/results/latest.json`。
+评测输出包括 Dataset/Metric/Baseline Precision、Quote Exact Match、Page Accuracy、Recall@3/5、MRR、nDCG、Answer Accuracy、Groundedness、Abstention Accuracy、Unsupported Claim Rate、工作流成功率、平均/P95 延迟和 Token/成本统计。没有真实 predictions 和人工 gold 时，不应把示例文件当作项目准确率。
 
 ## 设计边界
 

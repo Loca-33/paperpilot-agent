@@ -1,0 +1,25 @@
+{
+  "papers": {
+    "paper_01": {
+      "structured": {
+        "datasets": [],
+        "metrics": [],
+        "baselines": [],
+        "experiment_setup": []
+      },
+      "evidence": [],
+      "agent": {
+        "workflow_success": false,
+        "evidence_retry_count": 0,
+        "repair_attempted": 0,
+        "repair_successful": 0
+      },
+      "latency_seconds": 0,
+      "llm_calls": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "estimated_cost_usd": 0
+    }
+  },
+  "qa": []
+}

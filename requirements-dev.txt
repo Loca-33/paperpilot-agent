@@ -1,0 +1,7 @@
+-r requirements.txt
+pytest==9.2.0
+pytest-asyncio==1.5.0
+# Needed only for the archived regression suite.
+python-dotenv==1.2.4
+streamlit==1.65.0
+altair==6.3.0

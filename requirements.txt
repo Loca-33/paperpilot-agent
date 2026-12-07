@@ -1,11 +1,11 @@
-openai>=2.0.0
-altair>=5.0.0
-pydantic>=2.8.0
-PyMuPDF>=1.24.0
-python-dotenv>=1.0.1
-langgraph>=0.3.0,<2.0.0
-numpy>=1.26.0
-sentence-transformers>=3.4.0,<6.0.0
-streamlit>=1.65.0
-pytest>=8.0.0
-
+# Current server. Archived Streamlit dependencies live under legacy/.
+miiflow-agent==2.0.1
+openai==2.54.0
+fastapi==0.165.2
+uvicorn==0.55.0
+python-multipart==0.0.32
+pydantic==2.14.4
+httpx==0.28.1
+PyMuPDF==2.2
+langgraph==1.2.25
+langgraph-checkpoint-sqlite==3.1.3

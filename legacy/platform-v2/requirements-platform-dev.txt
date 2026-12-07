@@ -1,0 +1,6 @@
+-r requirements-platform.txt
+pytest==9.2.0
+pytest-asyncio==1.5.0
+# Only needed to exercise the retained Streamlit helpers in the old tests.
+streamlit==1.65.0
+altair==6.3.0

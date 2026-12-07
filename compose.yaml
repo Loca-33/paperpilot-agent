@@ -1,0 +1,13 @@
+services:
+  paperpilot:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      PAPERPILOT_DATA_DIR: /app/data/platform
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true

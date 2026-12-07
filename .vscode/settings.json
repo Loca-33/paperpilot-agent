@@ -1,0 +1,7 @@
+{
+  "python.defaultInterpreterPath": "${workspaceFolder}/.venv-platform/Scripts/python.exe",
+  "python.testing.pytestEnabled": true,
+  "python.testing.pytestArgs": ["tests", "-q"],
+  "files.exclude": { "**/__pycache__": true, "**/.pytest_cache": true, ".venv": true, ".venv-platform": true },
+  "search.exclude": { "**/.venv-platform": true, "**/.venv": true, "**/node_modules": true, "**/data": true, "**/dist": true }
+}

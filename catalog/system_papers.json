@@ -1,0 +1,718 @@
+{
+  "version": "2026-12-07-v1",
+  "selection_method": "OpenAlex 人工智能主题按 cited_by_count 降序检索，并核对大模型与 Agent 的高被引代表论文；人工排除非 AI 文献和重复版本。引用数是指定 OpenAlex 记录的查询快照，不代表谷歌学术统计或全网绝对排名。",
+  "ranking_queries": [
+    "https://api.openalex.org/works?filter=concepts.id:C154945302&sort=cited_by_count:desc&per-page=20",
+    "https://api.openalex.org/works?search=ReAct%20Synergizing%20Reasoning%20and%20Acting%20in%20Language%20Models&sort=cited_by_count:desc&per-page=12"
+  ],
+  "records": [
+    {
+      "id": "w2194775991",
+      "title": "Deep Residual Learning for Image Recognition",
+      "year": 2016,
+      "authors": [
+        "Kaiming He",
+        "Xiangyu Zhang",
+        "Shaoqing Ren",
+        "Jian Sun"
+      ],
+      "topic": "AI",
+      "citation_count": 293430,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W2194775991",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.1109/cvpr.2016.90",
+      "source_url": "https://doi.org/10.1109/cvpr.2016.90",
+      "arxiv_id": "1512.03385",
+      "license_reported": "not-specified",
+      "license_source_url": "https://openalex.org/W2194775991",
+      "abstract": "Deeper neural networks are more difficult to train. We present a residual learning framework to ease the training of networks that are substantially deeper than those used previously. We explicitly reformulate the layers as learning residual functions with reference to the layer inputs, instead of learning unreferenced functions. We provide comprehensive empirical evidence showing that these residual networks are easier to optimize, and can gain accuracy from considerably increased depth. On the ImageNet dataset we evaluate residual nets with a depth of up to 152 layers - 8× deeper than VGG nets [40] but still having lower complexity. An ensemble of these residual nets achieves 3.57% error on the ImageNet test set. This result won the 1st place on the ILSVRC 2015 classification task. We also present analysis on CIFAR-10 with 100 and 1000 layers. The depth of representations is of central importance for many visual recognition tasks. Solely due to our extremely deep representations, we obtain a 28% relative improvement on the COCO object detection dataset. Deep residual nets are foundations of our submissions to ILSVRC & COCO 2015 competitions1, where we also won the 1st places on the tasks of ImageNet detection, ImageNet localization, COCO detection, and COCO segmentation.",
+      "pdf_candidates": [
+        "https://arxiv.org/pdf/1512.03385"
+      ]
+    },
+    {
+      "id": "w2911964244",
+      "title": "Random Forests",
+      "year": 2001,
+      "authors": [
+        "Leo Breiman"
+      ],
+      "topic": "AI",
+      "citation_count": 173671,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W2911964244",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.1023/a:1010933404324",
+      "source_url": "https://doi.org/10.1023/a:1010933404324",
+      "arxiv_id": "",
+      "license_reported": "not-specified",
+      "license_source_url": "https://openalex.org/W2911964244",
+      "abstract": "",
+      "pdf_candidates": []
+    },
+    {
+      "id": "w2964121744",
+      "title": "Adam: A Method for Stochastic Optimization",
+      "year": 2015,
+      "authors": [
+        "D.P. Kingma",
+        "L.J. Ba"
+      ],
+      "topic": "AI",
+      "citation_count": 140710,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W2964121744",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": null,
+      "source_url": "https://arxiv.org/abs/1412.6980v5",
+      "arxiv_id": "1412.6980",
+      "license_reported": "other-oa",
+      "license_source_url": "https://arxiv.org/abs/1412.6980v5",
+      "abstract": "We introduce Adam, an algorithm for first-order gradient-based optimization of stochastic objective functions. The method is straightforward to implement and is based on adaptive estimates of lower-order moments of the gradients. The method is computationally efficient, has little memory requirements and is well suited for problems that are large in terms of data and/or parameters. The method is also appropriate for non-stationary objectives and problems with very noisy and/or sparse gradients. The method exhibits invariance to diagonal rescaling of the gradients by adapting to the geometry of the objective function. The hyper-parameters have intuitive interpretations and typically require little tuning. Some connections to related algorithms, on which Adam was inspired, are discussed. We also analyze the theoretical convergence properties of the algorithm and provide a regret bound on the convergence rate that is comparable to the best known results under the online convex optimization framework. We demonstrate that Adam works well in practice and compares favorably to other stochastic optimization methods.",
+      "pdf_candidates": [
+        "https://arxiv.org/pdf/1412.6980"
+      ]
+    },
+    {
+      "id": "w2626778328",
+      "title": "Attention Is All You Need",
+      "year": 2017,
+      "authors": [
+        "Ashish Vaswani",
+        "Noam Shazeer",
+        "Niki Jitendra Parmar",
+        "Jakob Uszkoreit",
+        "Llion Jones",
+        "Aidan N. Gomez",
+        "Łukasz Kaiser",
+        "Illia Polosukhin"
+      ],
+      "topic": "AI",
+      "citation_count": 130383,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W2626778328",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.48550/arxiv.1706.03762",
+      "source_url": "https://proceedings.neurips.cc/paper_files/paper/2017/hash/3f5ee243547dee91fbd053c1c4a845aa-Abstract.html",
+      "arxiv_id": "1706.03762",
+      "license_reported": "not-specified",
+      "license_source_url": "https://proceedings.neurips.cc/paper_files/paper/2017/hash/3f5ee243547dee91fbd053c1c4a845aa-Abstract.html",
+      "abstract": "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks in an encoder-decoder configuration. The best performing models also connect the encoder and decoder through an attention mechanism. We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence and convolutions entirely. Experiments on two machine translation tasks show these models to be superior in quality while being more parallelizable and requiring significantly less time to train. Our model achieves 28.4 BLEU on the WMT 2014 English-to-German translation task, improving over the existing best results, including ensembles by over 2 BLEU. On the WMT 2014 English-to-French translation task, our model establishes a new single-model state-of-the-art BLEU score of 41.8 after training for 3.5 days on eight GPUs, a small fraction of the training costs of the best models from the literature. We show that the Transformer generalizes well to other tasks by applying it successfully to English constituency parsing both with large and limited training data.",
+      "pdf_candidates": [
+        "https://arxiv.org/pdf/1706.03762"
+      ]
+    },
+    {
+      "id": "w1901129140",
+      "title": "U-Net: Convolutional Networks for Biomedical Image Segmentation",
+      "year": 2015,
+      "authors": [
+        "Olaf Ronneberger",
+        "Philipp Fischer",
+        "Thomas Brox"
+      ],
+      "topic": "AI",
+      "citation_count": 118962,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W1901129140",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.1007/978-3-319-24574-4_28",
+      "source_url": "https://doi.org/10.1007/978-3-319-24574-4_28",
+      "arxiv_id": "1505.04597",
+      "license_reported": "not-specified",
+      "license_source_url": "https://doi.org/10.1007/978-3-319-24574-4_28",
+      "abstract": "",
+      "pdf_candidates": [
+        "https://link.springer.com/content/pdf/10.1007/978-3-319-24574-4_28.pdf",
+        "https://arxiv.org/pdf/1505.04597"
+      ]
+    },
+    {
+      "id": "w1686810756",
+      "title": "Very Deep Convolutional Networks for Large-Scale Image Recognition",
+      "year": 2014,
+      "authors": [
+        "Karen Simonyan",
+        "Andrew Zisserman"
+      ],
+      "topic": "AI",
+      "citation_count": 114924,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W1686810756",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.48550/arxiv.1409.1556",
+      "source_url": "https://ora.ox.ac.uk/objects/uuid:60713f18-a6d1-4d97-8f45-b60ad8aebbce/files/m8c05832586c47c4e0f88fd58ebd22c0d",
+      "arxiv_id": "1409.1556",
+      "license_reported": "not-specified",
+      "license_source_url": "https://ora.ox.ac.uk/objects/uuid:60713f18-a6d1-4d97-8f45-b60ad8aebbce/files/m8c05832586c47c4e0f88fd58ebd22c0d",
+      "abstract": "In this work we investigate the effect of the convolutional network depth on its accuracy in the large-scale image recognition setting. Our main contribution is a thorough evaluation of networks of increasing depth using an architecture with very small (3x3) convolution filters, which shows that a significant improvement on the prior-art configurations can be achieved by pushing the depth to 16-19 weight layers. These findings were the basis of our ImageNet Challenge 2014 submission, where our team secured the first and the second places in the localisation and classification tracks respectively. We also show that our representations generalise well to other datasets, where they achieve state-of-the-art results. We have made our two best-performing ConvNet models publicly available to facilitate further research on the use of deep visual representations in computer vision.",
+      "pdf_candidates": [
+        "https://ora.ox.ac.uk/objects/uuid:60713f18-a6d1-4d97-8f45-b60ad8aebbce/files/m8c05832586c47c4e0f88fd58ebd22c0d",
+        "https://arxiv.org/pdf/1409.1556"
+      ]
+    },
+    {
+      "id": "w2919115771",
+      "title": "Deep learning",
+      "year": 2015,
+      "authors": [
+        "Yann LeCun",
+        "Yoshua Bengio",
+        "Geoffrey E. Hinton"
+      ],
+      "topic": "AI",
+      "citation_count": 113308,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W2919115771",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.1038/nature14539",
+      "source_url": "https://doi.org/10.1038/nature14539",
+      "arxiv_id": "",
+      "license_reported": "cc-by-nc",
+      "license_source_url": "https://hal.science/hal-04206682",
+      "abstract": "",
+      "pdf_candidates": []
+    },
+    {
+      "id": "w2963341956",
+      "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+      "year": 2019,
+      "authors": [
+        "Jacob Devlin",
+        "Ming-Wei Chang",
+        "Kenton Lee",
+        "Kristina Toutanova"
+      ],
+      "topic": "LLM",
+      "citation_count": 97911,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W2963341956",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.18653/v1/n19-1423",
+      "source_url": "https://doi.org/10.18653/v1/n19-1423",
+      "arxiv_id": "1810.04805",
+      "license_reported": "cc-by",
+      "license_source_url": "https://doi.org/10.18653/v1/n19-1423",
+      "abstract": "We introduce a new language representation model called BERT, which stands for Bidirectional Encoder Representations from Transformers. Unlike recent language representation models (Peters et al., 2018a; Radford et al., 2018), BERT is designed to pre-train deep bidirectional representations from unlabeled text by jointly conditioning on both left and right context in all layers. As a result, the pre-trained BERT model can be fine-tuned with just one additional output layer to create state-of-the-art models for a wide range of tasks, such as question answering and language inference, without substantial task-specific architecture modifications. BERT is conceptually simple and empirically powerful. It obtains new state-of-the-art results on eleven natural language processing tasks, including pushing the GLUE score to 80.5 (7.7 point absolute improvement), MultiNLI accuracy to 86.7% (4.6% absolute improvement), SQuAD v1.1 question answering Test F1 to 93.2 (1.5 point absolute improvement) and SQuAD v2.0 Test F1 to 83.1 (5.1 point absolute improvement).",
+      "pdf_candidates": [
+        "https://arxiv.org/pdf/1810.04805"
+      ]
+    },
+    {
+      "id": "w2295598076",
+      "title": "XGBoost: A Scalable Tree Boosting System",
+      "year": 2016,
+      "authors": [
+        "Tianqi Chen",
+        "Carlos Guestrin"
+      ],
+      "topic": "AI",
+      "citation_count": 79027,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W2295598076",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.1145/2939672.2939785",
+      "source_url": "https://doi.org/10.1145/2939672.2939785",
+      "arxiv_id": "1603.02754",
+      "license_reported": "not-specified",
+      "license_source_url": "https://doi.org/10.1145/2939672.2939785",
+      "abstract": "Tree boosting is a highly effective and widely used machine learning method. In this paper, we describe a scalable end-to-end tree boosting system called XGBoost, which is used widely by data scientists to achieve state-of-the-art results on many machine learning challenges. We propose a novel sparsity-aware algorithm for sparse data and weighted quantile sketch for approximate tree learning. More importantly, we provide insights on cache access patterns, data compression and sharding to build a scalable tree boosting system. By combining these insights, XGBoost scales beyond billions of examples using far fewer resources than existing systems.",
+      "pdf_candidates": [
+        "https://dl.acm.org/ft_gateway.cfm?id=2939785&type=pdf",
+        "https://arxiv.org/pdf/1603.02754"
+      ]
+    },
+    {
+      "id": "w2112796928",
+      "title": "Gradient-based learning applied to document recognition",
+      "year": 1998,
+      "authors": [
+        "Yann LeCun",
+        "Léon Bottou",
+        "Yoshua Bengio",
+        "Patrick Haffner"
+      ],
+      "topic": "AI",
+      "citation_count": 75155,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W2112796928",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.1109/5.726791",
+      "source_url": "https://doi.org/10.1109/5.726791",
+      "arxiv_id": "",
+      "license_reported": "other-oa",
+      "license_source_url": "https://hal.science/hal-03926082",
+      "abstract": "Multilayer neural networks trained with the back-propagation algorithm constitute the best example of a successful gradient based learning technique. Given an appropriate network architecture, gradient-based learning algorithms can be used to synthesize a complex decision surface that can classify high-dimensional patterns, such as handwritten characters, with minimal preprocessing. This paper reviews various methods applied to handwritten character recognition and compares them on a standard handwritten digit recognition task. Convolutional neural networks, which are specifically designed to deal with the variability of 2D shapes, are shown to outperform all other techniques. Real-life document recognition systems are composed of multiple modules including field extraction, segmentation recognition, and language modeling. A new learning paradigm, called graph transformer networks (GTN), allows such multimodule systems to be trained globally using gradient-based methods so as to minimize an overall performance measure. Two systems for online handwriting recognition are described. Experiments demonstrate the advantage of global training, and the flexibility of graph transformer networks. A graph transformer network for reading a bank cheque is also described. It uses convolutional neural network character recognizers combined with global training techniques to provide record accuracy on business and personal cheques. It is deployed commercially and reads several million cheques per day.",
+      "pdf_candidates": [
+        "https://hal.science/hal-03926082/document"
+      ]
+    },
+    {
+      "id": "w4239510810",
+      "title": "Support-Vector Networks",
+      "year": 1995,
+      "authors": [
+        "Corinna Cortes",
+        "Vladimir N. Vapnik"
+      ],
+      "topic": "AI",
+      "citation_count": 74864,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W4239510810",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.1007/bf00994018",
+      "source_url": "https://doi.org/10.1007/bf00994018",
+      "arxiv_id": "",
+      "license_reported": "not-specified",
+      "license_source_url": "https://doi.org/10.1007/bf00994018",
+      "abstract": "",
+      "pdf_candidates": [
+        "https://link.springer.com/content/pdf/10.1007/BF00994018.pdf"
+      ]
+    },
+    {
+      "id": "w3094502228",
+      "title": "An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale",
+      "year": 2020,
+      "authors": [
+        "Alexey Dosovitskiy",
+        "Lucas Beyer",
+        "Alexander Kolesnikov",
+        "Dirk Weissenborn",
+        "Xiaohua Zhai",
+        "Thomas Unterthiner",
+        "Mostafa Dehghani",
+        "Matthias Minderer",
+        "Georg Heigold",
+        "Sylvain Gelly",
+        "Jakob Uszkoreit",
+        "Neil Houlsby"
+      ],
+      "topic": "AI",
+      "citation_count": 72982,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W3094502228",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.48550/arxiv.2010.11929",
+      "source_url": "http://arxiv.org/abs/2010.11929",
+      "arxiv_id": "2010.11929",
+      "license_reported": "not-specified",
+      "license_source_url": "http://arxiv.org/abs/2010.11929",
+      "abstract": "While the Transformer architecture has become the de-facto standard for natural language processing tasks, its applications to computer vision remain limited. In vision, attention is either applied in conjunction with convolutional networks, or used to replace certain components of convolutional networks while keeping their overall structure in place. We show that this reliance on CNNs is not necessary and a pure transformer applied directly to sequences of image patches can perform very well on image classification tasks. When pre-trained on large amounts of data and transferred to multiple mid-sized or small image recognition benchmarks (ImageNet, CIFAR-100, VTAB, etc.), Vision Transformer (ViT) attains excellent results compared to state-of-the-art convolutional networks while requiring substantially fewer computational resources to train.",
+      "pdf_candidates": [
+        "https://arxiv.org/pdf/2010.11929"
+      ]
+    },
+    {
+      "id": "w3030163527",
+      "title": "Language Models are Few-Shot Learners",
+      "year": 2020,
+      "authors": [
+        "Brown, Tom B.",
+        "Benjamin Mann",
+        "Nick Ryder",
+        "Melanie Subbiah",
+        "Jared Kaplan",
+        "Prafulla Dhariwal",
+        "Arvind Neelakantan",
+        "Pranav Shyam",
+        "Girish Sastry",
+        "Amanda Askell",
+        "Sandhini Agarwal",
+        "Ariel Herbert-Voss",
+        "Gretchen Marie Krueger",
+        "Tom Henighan",
+        "Rewon Child",
+        "Ramesh, Aditya",
+        "Ziegler, Daniel M.",
+        "Jeffrey Wu",
+        "Clemens Winter",
+        "Christopher Hesse",
+        "Mark I-Cheng Chen",
+        "Sigler, Eric",
+        "Mateusz Litwin",
+        "Scott Gray",
+        "Benjamin Chess",
+        "Jack Clark",
+        "Christopher Berner",
+        "Sam McCandlish",
+        "Alec Radford",
+        "Ilya Sutskever"
+      ],
+      "topic": "LLM",
+      "citation_count": 63420,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W3030163527",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.48550/arxiv.2005.14165",
+      "source_url": "https://proceedings.neurips.cc/paper_files/paper/2020/hash/1457c0d6bfcb4967418bfb8ac142f64a-Abstract.html",
+      "arxiv_id": "2005.14165",
+      "license_reported": "not-specified",
+      "license_source_url": "https://proceedings.neurips.cc/paper_files/paper/2020/hash/1457c0d6bfcb4967418bfb8ac142f64a-Abstract.html",
+      "abstract": "Recent work has demonstrated substantial gains on many NLP tasks and benchmarks by pre-training on a large corpus of text followed by fine-tuning on a specific task. While typically task-agnostic in architecture, this method still requires task-specific fine-tuning datasets of thousands or tens of thousands of examples. By contrast, humans can generally perform a new language task from only a few examples or from simple instructions - something which current NLP systems still largely struggle to do. Here we show that scaling up language models greatly improves task-agnostic, few-shot performance, sometimes even reaching competitiveness with prior state-of-the-art fine-tuning approaches. Specifically, we train GPT-3, an autoregressive language model with 175 billion parameters, 10x more than any previous non-sparse language model, and test its performance in the few-shot setting. For all tasks, GPT-3 is applied without any gradient updates or fine-tuning, with tasks and few-shot demonstrations specified purely via text interaction with the model. GPT-3 achieves strong performance on many NLP datasets, including translation, question-answering, and cloze tasks, as well as several tasks that require on-the-fly reasoning or domain adaptation, such as unscrambling words, using a novel word in a sentence, or performing 3-digit arithmetic. At the same time, we also identify some datasets where GPT-3's few-shot learning still struggles, as well as some datasets where GPT-3 faces methodological issues related to training on large web corpora. Finally, we find that GPT-3 can generate samples of news articles which human evaluators have difficulty distinguishing from articles written by humans. We discuss broader societal impacts of this finding and of GPT-3 in general.",
+      "pdf_candidates": [
+        "https://arxiv.org/pdf/2005.14165"
+      ]
+    },
+    {
+      "id": "w4327810158",
+      "title": "GPT-4 Technical Report",
+      "year": 2023,
+      "authors": [
+        "OpenAI",
+        "Joshua Achiam",
+        "Steven Adler",
+        "Sandhini Agarwal",
+        "Lama Ahmad",
+        "Ilge Akkaya",
+        "Florencia Leoni Aleman",
+        "Diogo Almeida",
+        "Janko Altenschmidt",
+        "Sam Altman",
+        "Shyamal Anadkat",
+        "Red Avila",
+        "I. Babuschkin",
+        "Suchir Balaji",
+        "Valerie Balcom",
+        "Paul Baltescu",
+        "Haiming Bao",
+        "Mohammad Bavarian",
+        "Jeff Belgum",
+        "Irwan Bello",
+        "Jake Berdine",
+        "Gabriel Bernadett-Shapiro",
+        "Christopher Berner",
+        "Lenny Bogdonoff",
+        "Oleg Boiko",
+        "Madelaine Boyd",
+        "Anna-Luisa Brakman",
+        "Greg Brockman",
+        "Tim Brooks",
+        "Miles Brundage"
+      ],
+      "topic": "LLM",
+      "citation_count": 58165,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W4327810158",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.48550/arxiv.2303.08774",
+      "source_url": "http://arxiv.org/abs/2303.08774",
+      "arxiv_id": "2303.08774",
+      "license_reported": "other-oa",
+      "license_source_url": "http://arxiv.org/abs/2303.08774",
+      "abstract": "We report the development of GPT-4, a large-scale, multimodal model which can accept image and text inputs and produce text outputs. While less capable than humans in many real-world scenarios, GPT-4 exhibits human-level performance on various professional and academic benchmarks, including passing a simulated bar exam with a score around the top 10% of test takers. GPT-4 is a Transformer-based model pre-trained to predict the next token in a document. The post-training alignment process results in improved performance on measures of factuality and adherence to desired behavior. A core component of this project was developing infrastructure and optimization methods that behave predictably across a wide range of scales. This allowed us to accurately predict some aspects of GPT-4's performance based on models trained with no more than 1/1,000th the compute of GPT-4.",
+      "pdf_candidates": [
+        "https://arxiv.org/pdf/2303.08774"
+      ]
+    },
+    {
+      "id": "w7133224126",
+      "title": "Chain-Of-Thought Prompting Elicits Reasoning in Large Language Models",
+      "year": 2022,
+      "authors": [
+        "Jason Wei",
+        "Xuezhi Wang",
+        "Dale Schuurmans",
+        "Maarten Bosma",
+        "Brian Ichter",
+        "Fei Xia",
+        "Ed H. Chi",
+        "Quoc Viet Le",
+        "Denny Zhou"
+      ],
+      "topic": "LLM",
+      "citation_count": 41159,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W7133224126",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.52202/068431-1800",
+      "source_url": "https://doi.org/10.52202/068431-1800",
+      "arxiv_id": "2201.11903",
+      "license_reported": "not-specified",
+      "license_source_url": "https://doi.org/10.52202/068431-1800",
+      "abstract": "We explore how generating a chain of thought -- a series of intermediate reasoning steps -- significantly improves the ability of large language models to perform complex reasoning. In particular, we show how such reasoning abilities emerge naturally in sufficiently large language models via a simple method called chain of thought prompting, where a few chain of thought demonstrations are provided as exemplars in prompting. Experiments on three large language models show that chain of thought prompting improves performance on a range of arithmetic, commonsense, and symbolic reasoning tasks. The empirical gains can be striking. For instance, prompting a 540B-parameter language model with just eight chain of thought exemplars achieves state of the art accuracy on the GSM8K benchmark of math word problems, surpassing even finetuned GPT-3 with a verifier.",
+      "pdf_candidates": [
+        "https://arxiv.org/pdf/2201.11903"
+      ]
+    },
+    {
+      "id": "w3168867926",
+      "title": "LoRA: Low-Rank Adaptation of Large Language Models",
+      "year": 2022,
+      "authors": [
+        "J. Edward Hu",
+        "Yelong Shen",
+        "Phillip Wallis",
+        "Zeyuan Allen-Zhu",
+        "Yuanzhi Li",
+        "Shean Wang",
+        "Wang, Lu",
+        "Chen, Weizhu"
+      ],
+      "topic": "LLM",
+      "citation_count": 40958,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W3168867926",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.48550/arxiv.2106.09685",
+      "source_url": "https://openreview.net/forum?id=nZeVKeeFYf9",
+      "arxiv_id": "2106.09685",
+      "license_reported": "not-specified",
+      "license_source_url": "https://openreview.net/forum?id=nZeVKeeFYf9",
+      "abstract": "An important paradigm of natural language processing consists of large-scale pre-training on general domain data and adaptation to particular tasks or domains. As we pre-train larger models, full fine-tuning, which retrains all model parameters, becomes less feasible. Using GPT-3 175B as an example -- deploying independent instances of fine-tuned models, each with 175B parameters, is prohibitively expensive. We propose Low-Rank Adaptation, or LoRA, which freezes the pre-trained model weights and injects trainable rank decomposition matrices into each layer of the Transformer architecture, greatly reducing the number of trainable parameters for downstream tasks. Compared to GPT-3 175B fine-tuned with Adam, LoRA can reduce the number of trainable parameters by 10,000 times and the GPU memory requirement by 3 times. LoRA performs on-par or better than fine-tuning in model quality on RoBERTa, DeBERTa, GPT-2, and GPT-3, despite having fewer trainable parameters, a higher training throughput, and, unlike adapters, no additional inference latency. We also provide an empirical investigation into rank-deficiency in language model adaptation, which sheds light on the efficacy of LoRA. We release a package that facilitates the integration of LoRA with PyTorch models and provide our implementations and model checkpoints for RoBERTa, DeBERTa, and GPT-2 at https://github.com/microsoft/LoRA.",
+      "pdf_candidates": [
+        "https://arxiv.org/pdf/2106.09685"
+      ]
+    },
+    {
+      "id": "w4304195432",
+      "title": "ReAct: Synergizing Reasoning and Acting in Language Models",
+      "year": 2023,
+      "authors": [
+        "Yao, Shunyu",
+        "Jeffrey W. Zhao",
+        "Dian Yu",
+        "Nan Du",
+        "Izhak Shafran",
+        "Karthik Narasimhan",
+        "Yuan Cao"
+      ],
+      "topic": "Agent",
+      "citation_count": 15289,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W4304195432",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.48550/arxiv.2210.03629",
+      "source_url": "https://openreview.net/forum?id=WE_vluYUL-X",
+      "arxiv_id": "2210.03629",
+      "license_reported": "not-specified",
+      "license_source_url": "https://openreview.net/forum?id=WE_vluYUL-X",
+      "abstract": "While large language models (LLMs) have demonstrated impressive capabilities across tasks in language understanding and interactive decision making, their abilities for reasoning (e.g. chain-of-thought prompting) and acting (e.g. action plan generation) have primarily been studied as separate topics. In this paper, we explore the use of LLMs to generate both reasoning traces and task-specific actions in an interleaved manner, allowing for greater synergy between the two: reasoning traces help the model induce, track, and update action plans as well as handle exceptions, while actions allow it to interface with external sources, such as knowledge bases or environments, to gather additional information. We apply our approach, named ReAct, to a diverse set of language and decision making tasks and demonstrate its effectiveness over state-of-the-art baselines, as well as improved human interpretability and trustworthiness over methods without reasoning or acting components. Concretely, on question answering (HotpotQA) and fact verification (Fever), ReAct overcomes issues of hallucination and error propagation prevalent in chain-of-thought reasoning by interacting with a simple Wikipedia API, and generates human-like task-solving trajectories that are more interpretable than baselines without reasoning traces. On two interactive decision making benchmarks (ALFWorld and WebShop), ReAct outperforms imitation and reinforcement learning methods by an absolute success rate of 34% and 10% respectively, while being prompted with only one or two in-context examples. Project site with code: https://react-lm.github.io",
+      "pdf_candidates": [
+        "https://arxiv.org/pdf/2210.03629"
+      ]
+    },
+    {
+      "id": "w7133222210",
+      "title": "Reflexion: language agents with verbal reinforcement learning",
+      "year": 2023,
+      "authors": [
+        "Noah Shinn",
+        "Federico Cassano",
+        "Ashwin Gopinath",
+        "Karthik Narasimhan",
+        "Shunyu Yao"
+      ],
+      "topic": "Agent",
+      "citation_count": 10604,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W7133222210",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.52202/075280-0377",
+      "source_url": "https://doi.org/10.52202/075280-0377",
+      "arxiv_id": "2303.11366",
+      "license_reported": "not-specified",
+      "license_source_url": "https://doi.org/10.52202/075280-0377",
+      "abstract": "Large language models (LLMs) have been increasingly used to interact with external environments (e.g., games, compilers, APIs) as goal-driven agents. However, it remains challenging for these language agents to quickly and efficiently learn from trial-and-error as traditional reinforcement learning methods require extensive training samples and expensive model fine-tuning. We propose Reflexion, a novel framework to reinforce language agents not by updating weights, but instead through linguistic feedback. Concretely, Reflexion agents verbally reflect on task feedback signals, then maintain their own reflective text in an episodic memory buffer to induce better decision-making in subsequent trials. Reflexion is flexible enough to incorporate various types (scalar values or free-form language) and sources (external or internally simulated) of feedback signals, and obtains significant improvements over a baseline agent across diverse tasks (sequential decision-making, coding, language reasoning). For example, Reflexion achieves a 91% pass@1 accuracy on the HumanEval coding benchmark, surpassing the previous state-of-the-art GPT-4 that achieves 80%. We also conduct ablation and analysis studies using different feedback signals, feedback incorporation methods, and agent types, and provide insights into how they affect performance.",
+      "pdf_candidates": [
+        "https://arxiv.org/pdf/2303.11366"
+      ]
+    },
+    {
+      "id": "w3027879771",
+      "title": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+      "year": 2020,
+      "authors": [
+        "Patrick Lewis",
+        "Ethan Perez",
+        "Aleksandra Piktus",
+        "Fabio Petroni",
+        "Vladimir Karpukhin",
+        "Naman Goyal",
+        "Heinrich Küttler",
+        "Mike Lewis",
+        "Wen-tau Yih",
+        "Tim Rocktäschel",
+        "Sebastian Riedel",
+        "Douwe Kiela"
+      ],
+      "topic": "LLM",
+      "citation_count": 10290,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W3027879771",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.48550/arxiv.2005.11401",
+      "source_url": "http://arxiv.org/abs/2005.11401",
+      "arxiv_id": "2005.11401",
+      "license_reported": "not-specified",
+      "license_source_url": "http://arxiv.org/abs/2005.11401",
+      "abstract": "Large pre-trained language models have been shown to store factual knowledge in their parameters, and achieve state-of-the-art results when fine-tuned on downstream NLP tasks. However, their ability to access and precisely manipulate knowledge is still limited, and hence on knowledge-intensive tasks, their performance lags behind task-specific architectures. Additionally, providing provenance for their decisions and updating their world knowledge remain open research problems. Pre-trained models with a differentiable access mechanism to explicit non-parametric memory can overcome this issue, but have so far been only investigated for extractive downstream tasks. We explore a general-purpose fine-tuning recipe for retrieval-augmented generation (RAG) -- models which combine pre-trained parametric and non-parametric memory for language generation. We introduce RAG models where the parametric memory is a pre-trained seq2seq model and the non-parametric memory is a dense vector index of Wikipedia, accessed with a pre-trained neural retriever. We compare two RAG formulations, one which conditions on the same retrieved passages across the whole generated sequence, the other can use different passages per token. We fine-tune and evaluate our models on a wide range of knowledge-intensive NLP tasks and set the state-of-the-art on three open domain QA tasks, outperforming parametric seq2seq models and task-specific retrieve-and-extract architectures. For language generation tasks, we find that RAG models generate more specific, diverse and factual language than a state-of-the-art parametric-only seq2seq baseline.",
+      "pdf_candidates": [
+        "https://arxiv.org/pdf/2005.11401"
+      ]
+    },
+    {
+      "id": "w4226278401",
+      "title": "Training language models to follow instructions with human feedback",
+      "year": 2022,
+      "authors": [
+        "Long Ouyang",
+        "Jeff Wu",
+        "Xu Jiang",
+        "Diogo Almeida",
+        "Carroll L. Wainwright",
+        "Pamela Mishkin",
+        "Chong Zhang",
+        "Sandhini Agarwal",
+        "Katarina Slama",
+        "Alex Ray",
+        "John Schulman",
+        "Jacob K. Hilton",
+        "Fraser Kelton",
+        "Luke Miller",
+        "Maddie Simens",
+        "Amanda Askell",
+        "Peter Welinder",
+        "Paul F. Christiano",
+        "Jan Leike",
+        "Ryan Lowe"
+      ],
+      "topic": "LLM",
+      "citation_count": 10178,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W4226278401",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.48550/arxiv.2203.02155",
+      "source_url": "http://arxiv.org/abs/2203.02155",
+      "arxiv_id": "2203.02155",
+      "license_reported": "not-specified",
+      "license_source_url": "http://arxiv.org/abs/2203.02155",
+      "abstract": "Making language models bigger does not inherently make them better at following a user's intent. For example, large language models can generate outputs that are untruthful, toxic, or simply not helpful to the user. In other words, these models are not aligned with their users. In this paper, we show an avenue for aligning language models with user intent on a wide range of tasks by fine-tuning with human feedback. Starting with a set of labeler-written prompts and prompts submitted through the OpenAI API, we collect a dataset of labeler demonstrations of the desired model behavior, which we use to fine-tune GPT-3 using supervised learning. We then collect a dataset of rankings of model outputs, which we use to further fine-tune this supervised model using reinforcement learning from human feedback. We call the resulting models InstructGPT. In human evaluations on our prompt distribution, outputs from the 1.3B parameter InstructGPT model are preferred to outputs from the 175B GPT-3, despite having 100x fewer parameters. Moreover, InstructGPT models show improvements in truthfulness and reductions in toxic output generation while having minimal performance regressions on public NLP datasets. Even though InstructGPT still makes simple mistakes, our results show that fine-tuning with human feedback is a promising direction for aligning language models with human intent.",
+      "pdf_candidates": [
+        "https://arxiv.org/pdf/2203.02155"
+      ]
+    },
+    {
+      "id": "w4387835442",
+      "title": "Generative Agents: Interactive Simulacra of Human Behavior",
+      "year": 2023,
+      "authors": [
+        "Joon-Sung Park",
+        "Joseph O'Brien",
+        "Carrie Jun Cai",
+        "Meredith Ringel Morris",
+        "Percy Liang",
+        "Michael S. Bernstein"
+      ],
+      "topic": "Agent",
+      "citation_count": 8951,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W4387835442",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.1145/3586183.3606763",
+      "source_url": "https://doi.org/10.1145/3586183.3606763",
+      "arxiv_id": "2304.03442",
+      "license_reported": "not-specified",
+      "license_source_url": "https://doi.org/10.1145/3586183.3606763",
+      "abstract": "Believable proxies of human behavior can empower interactive applications ranging from immersive environments to rehearsal spaces for interpersonal communication to prototyping tools. In this paper, we introduce generative agents: computational software agents that simulate believable human behavior. Generative agents wake up, cook breakfast, and head to work; artists paint, while authors write; they form opinions, notice each other, and initiate conversations; they remember and reflect on days past as they plan the next day. To enable generative agents, we describe an architecture that extends a large language model to store a complete record of the agent’s experiences using natural language, synthesize those memories over time into higher-level reflections, and retrieve them dynamically to plan behavior. We instantiate generative agents to populate an interactive sandbox environment inspired by The Sims, where end users can interact with a small town of twenty-five agents using natural language. In an evaluation, these generative agents produce believable individual and emergent social behaviors. For example, starting with only a single user-specified notion that one agent wants to throw a Valentine’s Day party, the agents autonomously spread invitations to the party over the next two days, make new acquaintances, ask each other out on dates to the party, and coordinate to show up for the party together at the right time. We demonstrate through ablation that the components of our agent architecture—observation, planning, and reflection—each contribute critically to the believability of agent behavior. By fusing large language models with computational interactive agents, this work introduces architectural and interaction patterns for enabling believable simulations of human behavior.",
+      "pdf_candidates": [
+        "https://dl.acm.org/doi/pdf/10.1145/3586183.3606763",
+        "https://arxiv.org/pdf/2304.03442"
+      ]
+    },
+    {
+      "id": "w7133209886",
+      "title": "Tree of Thoughts: Deliberate Problem Solving with Large Language Models",
+      "year": 2023,
+      "authors": [
+        "Shunyu Yao",
+        "Dian Yu",
+        "Jeffrey Zhao",
+        "Izhak Shafran",
+        "Thomas L. Griffiths",
+        "Yuan Cao",
+        "Karthik Narasimhan"
+      ],
+      "topic": "Agent",
+      "citation_count": 8950,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W7133209886",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.52202/075280-0517",
+      "source_url": "https://doi.org/10.52202/075280-0517",
+      "arxiv_id": "2305.10601",
+      "license_reported": "not-specified",
+      "license_source_url": "https://doi.org/10.52202/075280-0517",
+      "abstract": "Language models are increasingly being deployed for general problem solving across a wide range of tasks, but are still confined to token-level, left-to-right decision-making processes during inference. This means they can fall short in tasks that require exploration, strategic lookahead, or where initial decisions play a pivotal role. To surmount these challenges, we introduce a new framework for language model inference, Tree of Thoughts (ToT), which generalizes over the popular Chain of Thought approach to prompting language models, and enables exploration over coherent units of text (thoughts) that serve as intermediate steps toward problem solving. ToT allows LMs to perform deliberate decision making by considering multiple different reasoning paths and self-evaluating choices to decide the next course of action, as well as looking ahead or backtracking when necessary to make global choices. Our experiments show that ToT significantly enhances language models' problem-solving abilities on three novel tasks requiring non-trivial planning or search: Game of 24, Creative Writing, and Mini Crosswords. For instance, in Game of 24, while GPT-4 with chain-of-thought prompting only solved 4% of tasks, our method achieved a success rate of 74%. Code repo with all prompts: https://github.com/princeton-nlp/tree-of-thought-llm.",
+      "pdf_candidates": [
+        "https://arxiv.org/pdf/2305.10601"
+      ]
+    },
+    {
+      "id": "w7133214447",
+      "title": "Toolformer: Language Models Can Teach Themselves to Use Tools",
+      "year": 2023,
+      "authors": [
+        "Timo Schick",
+        "Jane Dwivedi-Yu",
+        "Roberto Dessì",
+        "Roberta Răileanu",
+        "María Lomelí",
+        "Eric Hambro",
+        "Luke Zettlemoyer",
+        "Nicola Cancedda",
+        "Thomas Scialom"
+      ],
+      "topic": "Agent",
+      "citation_count": 8652,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W7133214447",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.52202/075280-2997",
+      "source_url": "https://doi.org/10.52202/075280-2997",
+      "arxiv_id": "2302.04761",
+      "license_reported": "not-specified",
+      "license_source_url": "https://doi.org/10.52202/075280-2997",
+      "abstract": "Language models (LMs) exhibit remarkable abilities to solve new tasks from just a few examples or textual instructions, especially at scale. They also, paradoxically, struggle with basic functionality, such as arithmetic or factual lookup, where much simpler and smaller models excel. In this paper, we show that LMs can teach themselves to use external tools via simple APIs and achieve the best of both worlds. We introduce Toolformer, a model trained to decide which APIs to call, when to call them, what arguments to pass, and how to best incorporate the results into future token prediction. This is done in a self-supervised way, requiring nothing more than a handful of demonstrations for each API. We incorporate a range of tools, including a calculator, a Q\\&A system, two different search engines, a translation system, and a calendar. Toolformer achieves substantially improved zero-shot performance across a variety of downstream tasks, often competitive with much larger models, without sacrificing its core language modeling abilities.",
+      "pdf_candidates": [
+        "https://arxiv.org/pdf/2302.04761"
+      ]
+    },
+    {
+      "id": "w4385965642",
+      "title": "AutoGen: Enabling Next-Gen LLM Applications via Multi-Agent Conversation",
+      "year": 2023,
+      "authors": [
+        "Qingyun Wu",
+        "Gagan Bansal",
+        "Jieyu Zhang",
+        "Yiran Wu",
+        "Beibin Li",
+        "Erkang Zhu",
+        "Jiang, Li",
+        "Zhang, Xiaoyun",
+        "Shaokun Zhang",
+        "Jiale Liu",
+        "Ahmed Hassan Awadallah",
+        "Ryen W. White",
+        "Doug Burger",
+        "Chi Wang"
+      ],
+      "topic": "Agent",
+      "citation_count": 4654,
+      "citation_source": "OpenAlex",
+      "citation_source_url": "https://openalex.org/W4385965642",
+      "citation_checked_at": "2026-12-07T07:43:40.756803+00:00",
+      "doi": "https://doi.org/10.48550/arxiv.2308.08155",
+      "source_url": "http://arxiv.org/abs/2308.08155",
+      "arxiv_id": "2308.08155",
+      "license_reported": "cc-by",
+      "license_source_url": "http://arxiv.org/abs/2308.08155",
+      "abstract": "AutoGen is an open-source framework that allows developers to build LLM applications via multiple agents that can converse with each other to accomplish tasks. AutoGen agents are customizable, conversable, and can operate in various modes that employ combinations of LLMs, human inputs, and tools. Using AutoGen, developers can also flexibly define agent interaction behaviors. Both natural language and computer code can be used to program flexible conversation patterns for different applications. AutoGen serves as a generic infrastructure to build diverse applications of various complexities and LLM capacities. Empirical studies demonstrate the effectiveness of the framework in many example applications, with domains ranging from mathematics, coding, question answering, operations research, online decision-making, entertainment, etc.",
+      "pdf_candidates": [
+        "https://arxiv.org/pdf/2308.08155"
+      ]
+    }
+  ]
+}

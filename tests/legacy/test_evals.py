@@ -95,7 +95,7 @@ def test_evaluate_benchmark_returns_all_metric_groups() -> None:
 
 
 def test_run_evaluation_writes_json_without_api_calls() -> None:
-    project_root = Path(__file__).resolve().parents[1]
+    project_root = Path(__file__).resolve().parents[2]
     predictions_path = project_root / "evals" / "predictions.example.json"
     output_path = Path("virtual_eval_output.json")
     with patch.object(Path, "write_text") as write_text:

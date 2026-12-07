@@ -1,0 +1,11 @@
+# PaperPilot v2 runtime. Keep the old Streamlit environment separate.
+miiflow-agent==2.0.1
+openai==2.54.0
+fastapi==0.165.2
+uvicorn==0.55.0
+python-multipart==0.0.32
+pydantic==2.14.4
+httpx==0.28.1
+PyMuPDF==2.2
+python-dotenv==1.2.4
+langgraph==1.2.25

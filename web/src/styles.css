@@ -15,6 +15,25 @@
   --paper:#fcfcfd
 }
 
+.answer-diagnostics { margin:12px 0; font-size:12px; color:#667085; }
+.answer-diagnostics details { margin-top:8px; padding:10px 12px; border:1px solid #e5e8ed; border-radius:8px; }
+.answer-diagnostics summary { cursor:pointer; color:#414b5a; }
+.answer-diagnostics small,.tool-progress small,.document-profile small,.reference-action small { display:block; margin-top:5px; font-size:11px; line-height:1.6; }
+.claim-review { padding:12px 0; border-top:1px solid #eef0f3; margin-top:10px; }
+.claim-review p { margin:6px 0; }
+.outcome-badge { padding:8px 11px; border-left:3px solid #68829d; background:#f4f6f8; }
+.outcome-failed,.trace-failed,.step-failed { color:#a23d3d; }
+.outcome-partial,.outcome-needs_input,.step-partial,.step-needs_review,.step-no_match { color:#86632b; }
+.task-selector { display:flex; gap:9px; align-items:center; padding:0 14px 6px; font-size:11px; color:#7a8493; }
+.task-selector select { max-width:190px; padding:4px 6px; border:0; background:#f4f5f7; color:#4d596b; border-radius:5px; font-size:11px; }
+.document-profile { margin:14px 0; padding:12px 14px; background:#f5f6f8; border:1px solid #e7e9ed; border-radius:8px; font-size:12px; line-height:1.7; }
+.document-profile .tag { margin-right:8px; }
+.document-profile p { margin:8px 0; font-size:12px; }
+.document-profile .text-link { margin-top:8px; }
+.title-editor { display:flex; gap:8px; margin:9px 0; }
+.title-editor input { min-width:0; flex:1; border:1px solid #dfe3e9; padding:7px; border-radius:6px; }
+.reference-action { display:block; margin-top:8px; }
+
 * {
   box-sizing:border-box
 }

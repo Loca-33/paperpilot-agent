@@ -32,7 +32,7 @@ export function subscribeRun(runId: string, onEvent: (event: RunEvent) => void, 
     onEvent({ type: event.type, data: JSON.parse(event.data), seq: sequence });
     if (['complete', 'failed', 'cancelled', 'interrupted'].includes(event.type)) stream.close();
   };
-  for (const name of ['status', 'tool_start', 'tool_end', 'workflow', 'workflow_step', 'answer_start', 'token', 'artifact', 'complete', 'failed', 'cancelled', 'interrupted']) stream.addEventListener(name, receive as EventListener);
+  for (const name of ['status', 'task', 'tool_preparing', 'tool_start', 'tool_succeeded', 'tool_failed', 'tool_end', 'workflow', 'workflow_step', 'answer_start', 'answer_verified', 'run_outcome', 'token', 'artifact', 'complete', 'failed', 'cancelled', 'interrupted']) stream.addEventListener(name, receive as EventListener);
   stream.onerror = () => onDisconnect(stream.readyState === EventSource.CLOSED);
   return () => stream.close();
 }

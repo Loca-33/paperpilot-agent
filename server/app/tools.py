@@ -1,6 +1,9 @@
 """A per-run, allow-listed tool surface. No paths or keys enter tool schemas."""
 
 import asyncio
+import inspect
+import json
+from pydantic import TypeAdapter, ValidationError
 
 from miiflow_agent import tool
 from research.chunking import split_page_texts
@@ -10,18 +13,24 @@ from research.prompt_security import untrusted_document_block
 from . import analysis, library
 from . import outlines, discovery, comparison
 from .storage import Store
+from .tool_runtime import ToolRunner
+from . import context, documents
 
 
 class ResearchTools:
-    def __init__(self, store: Store, gateway, paper_ids: list[str], emit):
+    def __init__(self, store: Store, gateway, paper_ids: list[str], emit, run_id=""):
         self.store, self.gateway, self.paper_ids, self.emit = store, gateway, paper_ids, emit
         self.sources: dict[str, dict] = {}
         self.artifacts: list[dict] = []
         self.calls = 0
         self.analysis_ids: set[str] = set()
+        self.turn_analysis: dict[str, dict] = {}
         self.plan_count = 0
+        self.previous_plan: dict | None = None
         self.note_count = 0
         self.external_papers: list[dict] = []
+        self.runner = ToolRunner(store, gateway, emit, run_id)
+        self.handlers = {}
 
     def allowed(self, paper_id: str):
         if paper_id not in self.paper_ids or not self.store.paper(paper_id):
@@ -50,7 +59,11 @@ class ResearchTools:
         paper = self.store.paper(item["paper_id"], include_text=True)
         page = int(item["page"])
         page_text = split_page_texts(paper["text"]).get(page, "")
-        if not normalize_text(item["quote"]) or normalize_text(item["quote"]) not in normalize_text(page_text):
+        quote = item["quote"]
+        normalized_quote = normalize_text(quote)
+        # An exact excerpt can end at a line-break hyphen that normalization
+        # removes only when the rest of the word is present on the full page.
+        if not normalized_quote or (quote not in page_text and normalized_quote not in normalize_text(page_text)):
             raise ValueError("引用未能在原始论文页面中定位。")
         for value in self.sources.values():
             if (value["paper_id"], value["page"], value["quote"]) == (item["paper_id"], page, item["quote"]):
@@ -62,16 +75,44 @@ class ResearchTools:
         return value
 
     async def operation(self, name: str, title: str, action):
-        if self.calls >= 12:
-            raise ValueError("本次工具调用已达到上限，请直接总结现有资料。")
-        self.calls += 1
-        self.emit("tool_start", {"name": name, "title": title})
+        arguments = {key: value for key, value in inspect.getclosurevars(action).nonlocals.items() if key != "self" and isinstance(value, (str, int, float, bool, list, type(None)))}
+        return await self.runner.run(name, title, action, arguments)
+
+    async def invoke(self, name, arguments):
+        if not self.handlers:
+            self.register()
+        if name not in self.handlers:
+            self.runner.reject(name, "此工具在当前任务中不可用。", "tool_not_allowed")
+            return self.runner.results[-1]
+        function = self.handlers[name]
         try:
-            result = await action()
-            # Every paper-derived value is data, even titles and analyses.
-            return untrusted_document_block(name, result)
-        finally:
-            self.emit("tool_end", {"name": name, "title": title})
+            bound = inspect.signature(function).bind(**arguments)
+            bound.apply_defaults()
+            for key, value in list(bound.arguments.items()):
+                annotation = inspect.signature(function).parameters[key].annotation
+                if annotation is not inspect.Parameter.empty:
+                    bound.arguments[key] = TypeAdapter(annotation).validate_python(value)
+        except (TypeError, ValueError, ValidationError):
+            self.runner.reject(name, "工具参数不符合字段要求。")
+            return self.runner.results[-1]
+        await function(**bound.arguments)
+        return self.runner.results[-1]
+
+    def validate_wire_call(self, call):
+        """Record schema failures even when the SDK rejects before invocation."""
+        name = call['function']['name']
+        function = self.handlers.get(name)
+        try:
+            if function is None:
+                raise ValueError('tool_not_allowed')
+            signature = inspect.signature(function)
+            bound = signature.bind(**json.loads(call['function']['arguments']))
+            for key, value in bound.arguments.items():
+                annotation = signature.parameters[key].annotation
+                if annotation is not inspect.Parameter.empty:
+                    TypeAdapter(annotation).validate_python(value)
+        except (TypeError, ValueError, ValidationError):
+            self.runner.reject(name, '工具名称或参数未通过执行前校验；本次调用不能算作成功。', 'tool_validation_failed', call_id=call['id'])
 
     async def search(self, query: str, paper_id="") -> dict:
         if not query.strip() or len(query) > 1500:
@@ -100,22 +141,26 @@ class ResearchTools:
             return await self.operation("search_evidence", "检索论文原文", lambda: self.search(query, paper_id))
 
         @tool("read_paper_content", "读取指定论文的 1～4 页原文。当检索片段不足时补读相邻页面。", writes=False)
-        async def read_paper_content(paper_id: str, page_start: int, page_end: int = 0) -> str:
+        async def read_paper_content(paper_id: str, page_start: int, page_end: int = 0, query: str = "", char_start: int = 0) -> str:
             async def action():
                 self.allowed(paper_id)
                 paper = self.store.paper(paper_id, include_text=True)
                 end = page_end or page_start
                 if page_start < 1 or end < page_start or end - page_start > 3 or end > paper["indexed_pages"]:
                     raise ValueError("页码超出已入库范围，或一次读取超过 4 页。")
+                if char_start < 0 or len(query) > 1500:
+                    raise ValueError("读取位置或问题长度不符合要求。")
                 pages = split_page_texts(paper["text"])
                 sources, text = [], []
                 for page in range(page_start, end + 1):
                     page_text = pages.get(page, "")
-                    text.append(f"[PAGE {page}]\n{page_text[:5500]}")
-                    if page_text.strip():
-                        quote = page_text.strip()[:550]
-                        sources.append(self.remember({"paper_id": paper_id, "title": paper["title"], "page": page, "quote": quote, "chunk_id": f"{paper_id}:page:{page}", "claim_support_status": "uncertain"}))
-                return {"text": "\n\n".join(text)[:18000], "sources": sources, "indexed_pages": paper["indexed_pages"], "total_pages": paper["total_pages"], "notice": "sources 仅覆盖所列引文；其他事实应再检索定位。"}
+                    start = char_start if page == page_start else 0
+                    visible = page_text[start:start + 4000]
+                    text.append(f"[PAGE {page}]\n{visible}")
+                    for offset, quote in context.excerpts(visible, query, 2):
+                        sources.append(self.remember({"paper_id": paper_id, "title": paper["title"], "page": page, "quote": quote, "char_start": start + offset, "char_end": start + offset + len(quote), "chunk_id": f"{paper_id}:page:{page}", "claim_support_status": "uncertain"}))
+                remaining = [(p, (char_start if p == page_start else 0) + 4000) for p in range(page_start, end + 1) if len(pages.get(p, "")) > (char_start if p == page_start else 0) + 4000]
+                return {"text": "\n\n".join(text), "sources": sources, "truncated": bool(remaining), "next_cursor": {"page_start": remaining[0][0], "char_start": remaining[0][1]} if remaining else None, "indexed_pages": paper["indexed_pages"], "total_pages": paper["total_pages"], "notice": "sources 仅覆盖所列引文；其他段落可用 locate_evidence_quote 定位。"}
             return await self.operation("read_paper_content", "读取相关论文页面", action)
 
         @tool("get_saved_analysis", "读取已保存的论文分析，避免重复生成。已有分析是导航线索，具体结论仍应核对原文。", writes=False)
@@ -136,23 +181,34 @@ class ResearchTools:
                     raise ValueError("本次已经尝试分析这篇论文，请使用已有资料。")
                 self.analysis_ids.add(paper_id)
                 artifact = await analysis.analyze(self.store, self.gateway, paper_id, focus, self.emit, force_refresh=force_refresh, resume_id=resume_run_id)
+                self.turn_analysis[paper_id] = artifact
                 return self.expose_analysis(artifact)
             return await self.operation("analyze_paper", "生成结构化论文分析", action)
 
         @tool("plan_experiment", "生成并保存实验设计或最小复现计划，包括假设、基线、变量、数据划分、指标、步骤、预算与验收；支持不上传论文。", writes=True)
-        async def plan_experiment(goal: str, hardware: str = "", paper_id: str = "") -> str:
+        async def plan_experiment(goal: str, hardware: str = "", paper_id: str = "", depth: str = "light") -> str:
             async def action():
                 if self.plan_count >= 1:
                     return {"notice": "本次已生成计划，请总结已有计划。", "artifacts": self.artifacts}
-                if not goal.strip() or len(goal) > 4000 or len(hardware) > 1000:
+                if not goal.strip() or len(goal) > 4000 or len(hardware) > 1000 or depth not in {"light", "deep"}:
                     raise ValueError("实验目标或硬件描述长度不符合要求。")
+                basis_analysis = self.turn_analysis.get(paper_id)
                 if paper_id:
                     self.allowed(paper_id)
-                    if not self.store.latest_analysis(paper_id):
-                        artifact = await analysis.analyze(self.store, self.gateway, paper_id, goal, self.emit)
-                        self.expose_analysis(artifact)
+                    if depth == "deep" and basis_analysis is None:
+                        basis_analysis = self.store.latest_analysis(paper_id)
+                        if basis_analysis is None:
+                            basis_analysis = await analysis.analyze(self.store, self.gateway, paper_id, goal, self.emit)
+                            self.expose_analysis(basis_analysis)
+                    prepared = context.planning_context(self.store, paper_id, goal)
+                    for source in prepared["sources"]:
+                        self.remember(source)
                 self.plan_count += 1
-                artifact = await analysis.plan(self.store, self.gateway, goal, hardware, paper_id or None, list(self.sources.values()))
+                artifact = await analysis.plan(
+                    self.store, self.gateway, goal, hardware, paper_id or None,
+                    list(self.sources.values()), depth=depth, basis_analysis=basis_analysis,
+                    previous_plan=self.previous_plan,
+                )
                 self.artifacts.append(artifact)
                 self.emit("artifact", artifact)
                 return {"artifact": artifact, "plan": self.store.artifact(artifact["id"])["payload"], "basis": "agent_proposal", "notice": "建议未经过实际运行验证。"}
@@ -165,14 +221,37 @@ class ResearchTools:
                 return outlines.get_outline(self.store, paper_id)
             return await self.operation("get_paper_outline", "读取论文大纲", action)
 
+        @tool("get_document_profile", "读取文档的真实展示标题、类型、标题冲突、语言与正文范围。讲义与研究论文应采用不同的分析/实验规划方式。", writes=False)
+        async def get_document_profile(paper_id: str) -> str:
+            async def action():
+                self.allowed(paper_id)
+                return documents.get_profile(self.store, paper_id)
+            return await self.operation("get_document_profile", "确认文档类型与标题", action)
+
+        @tool("locate_evidence_quote", "将读到的引文定位回真实页面并登记可引用的 S 编号。可定位页中间内容；不把原文存在当作结论受支持。", writes=False)
+        async def locate_evidence_quote(paper_id: str, quote: str, page_hint: int = 0) -> str:
+            async def action():
+                self.allowed(paper_id)
+                source = context.locate_quote(self.store, paper_id, quote, page_hint)
+                return {"sources": [self.remember(source)] if source else [], "notice": "未定位时请核对原文；不要编造引文。"}
+            return await self.operation("locate_evidence_quote", "定位并登记原文引文", action)
+
         @tool("read_paper_section", "按大纲返回的 section_id 读取指定章节，返回原文和可核对的引用；长章节会注明截断。", writes=False)
-        async def read_paper_section(paper_id: str, section_id: str) -> str:
+        async def read_paper_section(paper_id: str, section_id: str, query: str = "") -> str:
             async def action():
                 self.allowed(paper_id)
                 result = outlines.read_section(self.store, paper_id, section_id)
                 paper = self.store.paper(paper_id)
                 passages = result.pop("pages")
-                result["sources"] = [self.remember({"paper_id": paper_id, "title": paper["title"], "page": page, "quote": text.strip()[:550], "chunk_id": f"{paper_id}:page:{page}", "claim_support_status": "uncertain"}) for page, text in passages[:6] if text.strip()]
+                if len(query) > 1500:
+                    raise ValueError("章节关注问题过长。")
+                result["sources"] = [self.remember({"paper_id": paper_id, "title": paper["title"], "page": page, "quote": quote, "char_start": offset, "char_end": offset + len(quote), "chunk_id": f"{paper_id}:page:{page}", "claim_support_status": "uncertain"}) for page, text in passages[:6] for offset, quote in context.excerpts(text, query, 2)]
+                if result["truncated"] and passages:
+                    last_page, visible = passages[-1]
+                    raw = split_page_texts(self.store.paper(paper_id, include_text=True)["text"]).get(last_page, "")
+                    result["next_cursor"] = {"page_start": last_page, "char_start": len(visible)} if len(visible) < len(raw) else {"page_start": last_page + 1, "char_start": 0}
+                else:
+                    result["next_cursor"] = None
                 return result
             return await self.operation("read_paper_section", "读取选定章节", action)
 
@@ -226,7 +305,20 @@ class ResearchTools:
                 return result
             return await self.operation("search_external_papers", "查询外部学术论文元数据", action)
 
-        documents = [search_papers, search_evidence, read_paper_content, get_saved_analysis, analyze_paper, get_paper_outline, read_paper_section, extract_experiment_results, compare_papers]
-        general = [plan_experiment, save_research_note, search_research_notes, search_external_papers]
-        return general if mode == "general" else documents + general
+        @tool("save_external_reference", "用户明确要求收藏外部论文时使用。仅保存本轮 search_external_papers 实际返回的 provider 和 external_id 对应元数据，不下载全文、不写入系统库。", writes=True)
+        async def save_external_reference(provider: str, external_id: str) -> str:
+            async def action():
+                record = next((p for p in self.external_papers if p["provider"] == provider and p["external_id"] == external_id), None)
+                if not record:
+                    raise ValueError("只能收藏本轮真实检索到的外部论文。")
+                from .references import save_reference
+                return {"reference": save_reference(self.store, record), "notice": "仅收藏元数据；未下载、未读取全文。"}
+            return await self.operation("save_external_reference", "收藏外部论文元数据", action)
+
+        document_tools = [search_papers, search_evidence, read_paper_content, get_saved_analysis, analyze_paper, get_paper_outline, read_paper_section, extract_experiment_results, compare_papers, get_document_profile, locate_evidence_quote]
+        general = [plan_experiment, save_research_note, search_research_notes, search_external_papers, save_external_reference]
+        selected = general if mode == "general" else document_tools + general
+        self.handlers = {function.__name__: function for function in selected}
+        self.gateway.validate_tool_call = self.validate_wire_call
+        return selected
 

@@ -20,6 +20,7 @@ from openai import AsyncOpenAI
 from pydantic import BaseModel, ValidationError
 
 from .config import DEEPSEEK_BASE_URL
+from .stream_protocol import StreamProtocolError, ToolCallAccumulator
 
 
 class BudgetExceeded(RuntimeError):
@@ -32,6 +33,10 @@ class OperationBudgetExceeded(BudgetExceeded):
 
 class ModelRequestError(RuntimeError):
     """Only application-authored, redacted messages may enter this exception."""
+
+    def __init__(self, message, code="model_request_failed"):
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass
@@ -220,21 +225,59 @@ class DeepSeekModelClient(ModelClient):
         return ChatResponse(Message.assistant(choice.message.content or "", tool_calls=calls or None), usage, self.model, "deepseek", finish_reason=choice.finish_reason)
 
     async def astream_chat(self, messages, temperature=.7, max_tokens=None, tools=None, **kwargs) -> AsyncIterator[StreamChunk]:
+        if self.gateway.failure is not None:
+            raise self.gateway.failure
         accumulated = ""
-        async for part in self.gateway.stream(wire_messages(messages), max_tokens or 8192, tools):
-            usage = None
-            if part.usage:
-                usage = TokenCount(prompt_tokens=part.usage.prompt_tokens, completion_tokens=part.usage.completion_tokens, total_tokens=part.usage.total_tokens)
-            if not part.choices:
-                if usage:
-                    yield StreamChunk(content=accumulated, delta="", usage=usage)
-                continue
-            choice = part.choices[0]
-            if choice.finish_reason == "length":
-                self.gateway.failure = ModelRequestError("回答达到输出上限，尚未完整生成。请缩小问题范围或分步提问。")
-                raise self.gateway.failure
-            text = choice.delta.content or ""
-            accumulated += text
-            calls = [call.model_dump(exclude_none=True) for call in (choice.delta.tool_calls or [])]
-            yield StreamChunk(content=accumulated, delta=text, finish_reason=choice.finish_reason, tool_calls=calls or None, usage=usage)
+        self.gateway.last_stream_text = ""
+        calls = ToolCallAccumulator()
+        ended = False
+        announced = set()
+        upstream = self.gateway.stream(wire_messages(messages), max_tokens or 8192, tools)
+        try:
+            async for part in upstream:
+                usage = None
+                if part.usage:
+                    usage = TokenCount(prompt_tokens=part.usage.prompt_tokens, completion_tokens=part.usage.completion_tokens, total_tokens=part.usage.total_tokens)
+                if not part.choices:
+                    if usage:
+                        yield StreamChunk(content=accumulated, delta="", usage=usage)
+                    continue
+                choice = part.choices[0]
+                if ended:
+                    raise StreamProtocolError("incomplete_stream", "生成结束后收到额外内容，本轮结果需要核对。")
+                if choice.finish_reason == "length":
+                    raise StreamProtocolError("output_truncated", "回答达到输出上限，尚未完整生成。请缩小问题范围或分步提问。")
+                snapshots = calls.accept(choice.delta.tool_calls or [])
+                for call in snapshots:
+                    name = call["function"]["name"]
+                    if name and call["index"] not in announced:
+                        announced.add(call["index"])
+                        callback = getattr(self.gateway, "protocol_event", None)
+                        if callback:
+                            callback("tool_preparing", {"name": name, "tool_call_id": call["id"], "title": "正在准备工具参数"})
+                if choice.finish_reason:
+                    if choice.finish_reason not in {"stop", "tool_calls"}:
+                        raise StreamProtocolError("incomplete_stream", "模型没有正常结束本次生成。")
+                    ended = True
+                    if calls.calls:
+                        snapshots = calls.finalize()
+                        self.gateway.pending_calls = snapshots.copy()
+                        validate = getattr(self.gateway, 'validate_tool_call', None)
+                        if validate:
+                            for call in snapshots:
+                                validate(call)
+                text = choice.delta.content or ""
+                accumulated += text
+                self.gateway.last_stream_text = accumulated[-60000:]
+                yield StreamChunk(content=accumulated, delta=text, finish_reason=choice.finish_reason, tool_calls=snapshots or None, usage=usage)
+            if not ended:
+                raise StreamProtocolError("incomplete_stream", "模型连接在生成完成前中断，已保留未完成草稿。")
+        except StreamProtocolError as exc:
+            self.gateway.failure = ModelRequestError(str(exc), code=exc.code)
+            callback = getattr(self.gateway, "protocol_event", None)
+            if callback:
+                callback("tool_failed", {"error_code": exc.code, "message": str(exc), "retryable": exc.code == "incomplete_stream"})
+            raise self.gateway.failure from None
+        finally:
+            await upstream.aclose()
 

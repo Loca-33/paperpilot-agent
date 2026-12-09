@@ -13,6 +13,8 @@ import pytest
 from fastapi.testclient import TestClient
 from openai import AsyncOpenAI
 
+from server.app import library
+from server.app.config import COOKIE_NAME, SAVED_CREDENTIAL_COOKIE_SECONDS
 from server.app.main import create_app
 from server.app.provider import DeepSeekGateway, Usage
 
@@ -86,7 +88,7 @@ class ModelFixture:
         if not body.get("stream"):
             return httpx.Response(200, json={"id": "summary", "object": "chat.completion", "created": 1, "model": body["model"], "choices": [{"index": 0, "message": {"role": "assistant", "content": "用户目标：研究 RAG。硬件：8GB 显卡。"}, "finish_reason": "stop"}], "usage": usage})
         names = [item["function"]["name"] for item in body.get("tools", [])]
-        assert set(names) <= {"search_papers", "search_evidence", "read_paper_content", "get_saved_analysis", "analyze_paper", "plan_experiment", "get_paper_outline", "read_paper_section", "extract_experiment_results", "compare_papers", "save_research_note", "search_research_notes", "search_external_papers"}
+        assert set(names) <= {"search_papers", "search_evidence", "read_paper_content", "get_saved_analysis", "analyze_paper", "plan_experiment", "get_paper_outline", "read_paper_section", "extract_experiment_results", "compare_papers", "save_research_note", "search_research_notes", "search_external_papers", "get_document_profile", "locate_evidence_quote", "save_external_reference"}
         last_user = next(m["content"] for m in reversed(body["messages"]) if m["role"] == "user")
         used = [m for m in body["messages"] if m["role"] == "tool"]
         delta = {"content": "这是一个普通概念解释，可以在没有论文时讨论。\n\n示例公式：$R@k=\\frac{n_{hit}}{n_{relevant}}$。"}
@@ -148,6 +150,17 @@ def start(client, conversation_id, message, **kwargs):
     return client.post(f"/api/v1/conversations/{conversation_id}/runs", headers=HEADERS, json={"message": message, "source_mode": "auto", "request_id": "offline-request-001", **kwargs})
 
 
+def read_run_events(client, run_id, *, after=0):
+    response = client.get(f"/api/v1/runs/{run_id}/events", headers={"Last-Event-ID": str(after)})
+    assert response.status_code == 200
+    events = []
+    for frame in response.text.split("\n\n"):
+        if frame.startswith("id: "):
+            seq, event, data = frame.splitlines()
+            events.append((int(seq[4:]), event[7:], json.loads(data[6:])))
+    return events
+
+
 def test_no_key_no_environment_fallback_and_no_key_echo(workspace, monkeypatch):
     client, fixture, _ = workspace
     monkeypatch.setenv("OPENAI_API_KEY", "sk-server-must-never-be-used")
@@ -158,6 +171,91 @@ def test_no_key_no_environment_fallback_and_no_key_echo(workspace, monkeypatch):
     assert not fixture.requests
     assert client.post("/api/v1/conversations", json={"title": "bad origin"}).status_code == 403
     assert client.post("/api/v1/conversations", headers={**HEADERS, "Origin": "https://untrusted.example"}, json={"title": "bad origin"}).status_code == 403
+
+
+def test_saved_credentials_survive_reload_expiry_and_restart(tmp_path):
+    fixture = ModelFixture()
+    app = create_app(tmp_path, fixture.gateway, seed_system=False)
+    secret = "sk-local-persistence-test"
+    model = "deepseek-v4-pro"
+    with TestClient(app) as client:
+        assert client.get("/api/v1/session").json()["configured"] is False
+        assert client.put("/api/v1/session/credentials", headers=HEADERS, json={"model": model}).status_code == 422
+        response = client.put("/api/v1/session/credentials", headers=HEADERS, json={"api_key": secret, "model": model})
+        assert response.status_code == 200
+        cookie_header = response.headers["set-cookie"].lower()
+        assert "httponly" in cookie_header and "samesite=strict" in cookie_header
+        assert f"max-age={SAVED_CREDENTIAL_COOKIE_SECONDS}" in cookie_header
+        token = client.cookies.get(COOKIE_NAME)
+        assert token and secret not in cookie_header
+        assert secret not in response.text
+
+        saved_file, = (tmp_path / ".credentials").glob("*.fernet")
+        assert secret.encode() not in saved_file.read_bytes()
+        assert client.get("/api/v1/session").json() == response.json()
+        cid = conversation(client)
+        app.state.sessions.values[token].expires_at = 0
+        run = start(client, cid, "Explain retrieval", source_mode="general").json()
+        assert wait_run(client, run["id"])["status"] == "completed"
+        assert fixture.keys[-1] == f"Bearer {secret}"
+
+    restarted = create_app(tmp_path, fixture.gateway, seed_system=False)
+    with TestClient(restarted) as client:
+        assert client.get("/api/v1/session").json()["configured"] is False
+        assert client.get(f"/api/v1/runs/{run['id']}").status_code == 404
+
+        client.cookies.clear()
+        client.cookies.set(COOKIE_NAME, token)
+        restored = client.get("/api/v1/session")
+        assert restored.status_code == 200 and restored.json() == response.json()
+        assert secret not in restored.text
+        assert client.get(f"/api/v1/runs/{run['id']}").status_code == 200
+
+        model_only = client.put("/api/v1/session/credentials", headers=HEADERS, json={"model": "deepseek-flash"})
+        assert model_only.status_code == 200 and model_only.json()["configured"] is True
+        restarted.state.sessions.values[token].expires_at = 0
+        second = start(client, cid, "Explain ranking", source_mode="general", request_id="offline-request-002").json()
+        assert wait_run(client, second["id"])["status"] == "completed"
+        assert fixture.keys[-1] == f"Bearer {secret}"
+        assert fixture.requests[-1]["model"] == "deepseek-flash"
+
+        replacement = "sk-replacement-persistence-test"
+        changed = client.put("/api/v1/session/credentials", headers=HEADERS, json={"api_key": replacement})
+        assert changed.status_code == 200 and changed.json()["model"] == "deepseek-flash"
+        restarted.state.sessions.values[token].expires_at = 0
+        third = start(client, cid, "Explain evaluation", source_mode="general", request_id="offline-request-003").json()
+        assert wait_run(client, third["id"])["status"] == "completed"
+        assert fixture.keys[-1] == f"Bearer {replacement}"
+        assert fixture.requests[-1]["model"] == "deepseek-flash"
+
+        cleared = client.delete("/api/v1/session/credentials", headers=HEADERS)
+        assert cleared.status_code == 200 and cleared.json()["configured"] is False
+        assert not saved_file.exists()
+        restarted.state.sessions.values[token].expires_at = 0
+        assert client.get("/api/v1/session").json()["configured"] is False
+        assert start(client, cid, "Explain the results", request_id="offline-request-004").status_code == 400
+
+
+def test_initial_retrieval_failure_does_not_abort_answer(workspace, monkeypatch):
+    client, fixture, app = workspace
+    configured(client)
+    paper = client.post("/api/v1/papers", headers=HEADERS, files={"file": ("study.pdf", pdf_bytes(), "application/pdf")}).json()
+    cid = conversation(client)
+
+    def invalid_retrieval(*args):
+        raise ValueError("internal retrieval details")
+
+    monkeypatch.setattr(library, "search", invalid_retrieval)
+    run = start(client, cid, "请解释该论文的主要概念", paper_ids=[paper["id"]]).json()
+    assert wait_run(client, run["id"])["status"] == "completed"
+    events = read_run_events(client, run["id"])
+    assert any(name == "tool_failed" and data["error_code"] == "initial_retrieval_failed" for _, name, data in events)
+    assert any(name == "token" for _, name, _ in events)
+    assert events[-1][1] == "complete"
+    assert "internal retrieval details" not in str(events)
+    answer = app.state.store.messages(cid)[-1]
+    assert answer["content"] and answer["metadata"]["sources"] == []
+    assert len(fixture.requests) == 1
 
 
 def test_general_chat_without_upload_and_multiturn_history(workspace):
@@ -221,6 +319,14 @@ def test_analysis_and_experiment_are_persistent_artifacts(workspace):
     assert wait_run(client, plan["id"])["status"] == "completed"
     messages = client.get(f"/api/v1/conversations/{cid}").json()["messages"]
     assert messages[-1]["metadata"]["artifacts"][0]["kind"] == "plan"
+    for task, message in ((run, messages[-3]), (plan, messages[-1])):
+        card = message["metadata"]["artifacts"][0]
+        report = client.get(f"/api/v1/artifacts/{card['id']}").json()
+        events = read_run_events(client, task["id"])
+        chunks = [data["text"] for _, name, data in events if name == "token"]
+        assert len(chunks) > 1
+        assert "".join(chunks) == message["content"] == report["markdown"]
+        assert events[-1][1] == "complete"
 
 
 def test_run_idempotency_and_stop(workspace):
@@ -343,7 +449,11 @@ def test_truncated_stream_is_not_published_as_a_complete_answer(workspace):
     run = start(client, cid, "解释 RAG", source_mode="general").json()
     result = wait_run(client, run["id"])
     assert result["status"] == "failed" and "输出上限" in result["error"]
-    assert len(app.state.store.messages(cid)) == 1
+    messages = app.state.store.messages(cid)
+    assert len(messages) == 2
+    assert messages[-1]['metadata']['unverified'] is True
+    assert messages[-1]['metadata']['outcome'] == 'partial'
+    assert '普通概念解释' in messages[-1]['content']
 
 
 def test_pdf_history_and_artifacts_survive_restart_but_keys_do_not(workspace):

@@ -111,3 +111,20 @@ the evaluator does not trust a self-reported `evidence_coverage` value.
 Duplicate retrieved chunk IDs are counted only at their first rank. The
 benchmark deliberately does not invent accuracy numbers: meaningful results
 require real predictions and human-reviewed gold annotations.
+
+## Platform execution records
+
+Version 3.1 also includes `platform_metrics.py` for recorded task outcomes and
+tool invocations. This is separate from human-labelled answer quality.
+
+```powershell
+.\.venv-platform\Scripts\python.exe -m evals.platform_metrics --runs evals\platform_runs.json --output evals\results\platform.json
+```
+
+The input is an array of actual recorded runs. Fields include `status`,
+`outcome`, `tools` (objects with `status`), `artifacts` (objects with `kind`),
+optional `expected_artifact_kind` and `latency_seconds`. The script measures
+fulfilled tasks, tool success/failure/no-match, expected artifact delivery and
+recorded latency. Missing observations are `null`, not invented zero timings.
+It makes no model calls. Do not report these execution statistics as factual
+accuracy or calibrated confidence.

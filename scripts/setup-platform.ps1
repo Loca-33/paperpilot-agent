@@ -1,4 +1,4 @@
-param([switch]$DownloadSystemPapers)
+param([switch]$DownloadSystemPapers, [switch]$DownloadSemanticModel)
 $ErrorActionPreference = 'Stop'
 $projectRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 Push-Location -LiteralPath $projectRoot
@@ -29,6 +29,10 @@ try {
     if ($DownloadSystemPapers) {
         & '.\.venv-platform\Scripts\python.exe' -m server.app.catalog --download
         if ($LASTEXITCODE -ne 0) { throw 'System paper installation failed.' }
+    }
+    if ($DownloadSemanticModel) {
+        & '.\.venv-platform\Scripts\python.exe' -m server.app.semantic_index --download-model
+        if ($LASTEXITCODE -ne 0) { throw 'Semantic model installation failed.' }
     }
     Write-Host 'Ready. Run .\scripts\start-platform.ps1, then open http://localhost:8000'
 } finally { Pop-Location }

@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from server.app.main import create_app
 from server.app.storage import Store
 from server.app.analysis import analyze
-from tests.test_platform import ModelFixture, HEADERS, configured, conversation, start, wait_run, data_payload, pdf_bytes
+from tests.test_platform import ModelFixture, HEADERS, configured, conversation, start, wait_run, data_payload, pdf_bytes, read_run_events
 
 
 def experiment_pdf(title="Retrieval Experiment", dataset="Dataset A", split="test split"):
@@ -123,6 +123,66 @@ def test_langgraph_nodes_checkpoints_and_no_automatic_plan(research_workspace):
     assert not app.state.store.rows("SELECT id FROM artifacts WHERE kind='plan'")
     checkpoint = app.state.store.root / "workflow-checkpoints.sqlite3"
     assert checkpoint.is_file() and b"sk-offline" not in checkpoint.read_bytes()
+
+
+@pytest.mark.parametrize("fail_plan", [False, True])
+def test_combined_request_streams_analysis_while_waiting_for_the_plan(tmp_path, fail_plan):
+    class WaitingPlan(ResearchFixture):
+        def __init__(self):
+            super().__init__()
+            self.plan_started = threading.Event()
+            self.release_plan = threading.Event()
+
+        async def handle(self, request):
+            body = json.loads(request.content)
+            if body.get("response_format") and '"title": "ExperimentPlan"' in body["messages"][0]["content"]:
+                self.plan_started.set()
+                async with asyncio.timeout(10):
+                    while not self.release_plan.is_set():
+                        await asyncio.sleep(.02)
+                if fail_plan:
+                    return httpx.Response(503, json={"error": {"message": "Offline planner unavailable"}})
+            return await super().handle(request)
+
+    fixture = WaitingPlan()
+    app = create_app(tmp_path, fixture.gateway, seed_system=False)
+    with TestClient(app) as client:
+        client.get("/api/v1/session")
+        configured(client)
+        paper = client.post("/api/v1/papers", headers=HEADERS, files={"file": ("paper.pdf", experiment_pdf(), "application/pdf")}).json()
+        cid = conversation(client)
+        run_id = start(client, cid, "分析论文，给我简单复现实验", paper_ids=[paper["id"]]).json()["id"]
+        try:
+            assert fixture.plan_started.wait(10)
+            assert client.get(f"/api/v1/runs/{run_id}").json()["status"] == "running"
+            events = app.state.store.events(run_id, 0)
+            streamed = [event for event in events if event["event"] == "token"]
+            reading = app.state.store.latest_analysis(paper["id"])
+            assert len(streamed) > 1
+            assert "".join(event["data"]["text"] for event in streamed) == "**论文分析**\n\n" + reading["markdown"]
+            assert "## 原文证据" in reading["markdown"]
+        finally:
+            fixture.release_plan.set()
+
+        result = wait_run(client, run_id)
+        answer = client.get(f"/api/v1/conversations/{cid}").json()["messages"][-1]
+        cards = answer["metadata"]["artifacts"]
+        assert cards[0]["id"] == reading["id"] and reading["markdown"] in answer["content"]
+        if fail_plan:
+            assert result["status"] == "failed" and result["outcome"] == "partial"
+            assert len(cards) == 1
+            return
+
+        assert result["status"] == "completed" and result["task_type"] == "analysis_and_plan"
+        assert [card["kind"] for card in cards] == ["analysis", "plan"]
+        plan = client.get(f"/api/v1/artifacts/{cards[1]['id']}").json()
+        assert plan["payload"]["basis_analysis_id"] == reading["id"]
+        assert plan["markdown"] in answer["content"] and "## 实验假设" in plan["markdown"]
+        remaining = read_run_events(client, run_id, after=streamed[-1]["seq"])
+        assert plan["markdown"] in "".join(data["text"] for _, name, data in remaining if name == "token")
+        assert remaining[-1][1] == "complete"
+        downloaded = client.get(f"/api/v1/artifacts/{cards[1]['id']}/download?format=md")
+        assert downloaded.text == plan["markdown"] and downloaded.headers["content-disposition"].startswith("attachment;")
 
 
 def test_semantic_failure_is_bounded_and_keeps_reviewable_report(research_workspace):

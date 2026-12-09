@@ -19,7 +19,8 @@ async def compare(store, gateway, paper_ids, focus, emit, force_refresh=False):
     papers = [store.paper(p, include_text=True) for p in dict.fromkeys(paper_ids)]
     if any(p is None for p in papers):
         raise ValueError("部分论文不存在。")
-    key = hashlib.sha256(encode(["comparison-v2", [(p["id"], p["sha256"]) for p in papers], focus, gateway.model]).encode()).hexdigest()
+    from .documents import get_profile
+    key = hashlib.sha256(encode(["comparison-v3", [(p["id"], p["sha256"], get_profile(store, p["id"])["revision"]) for p in papers], focus, gateway.model]).encode()).hexdigest()
     cached = store.one("SELECT id FROM artifacts WHERE cache_key=? AND kind='comparison' AND owner_id='local' ORDER BY created_at DESC LIMIT 1", (key,))
     if cached and not force_refresh:
         return store.artifact(cached["id"])

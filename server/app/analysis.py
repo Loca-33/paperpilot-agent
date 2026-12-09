@@ -14,7 +14,8 @@ def bullets(items) -> str:
 def reading_markdown(data: dict) -> str:
     source_names = {"exact": "原文精确匹配", "fuzzy": "原文近似匹配，需核对", "not_found": "未能定位原文"}
     support_names = {"supported": "直接支持", "partial": "部分支持", "unsupported": "不支持该结论", "uncertain": "尚无法确认"}
-    sections = [f"# {data['title']}", data.get("one_sentence_summary", ""), "## 研究问题\n" + data.get("research_problem", ""), "## 核心贡献\n" + bullets(data.get("core_contributions", [])), "## 方法\n" + data.get("method_summary", "")]
+    lecture = (data.get("document_profile") or {}).get("document_type") == "lecture"
+    sections = [f"# {data['title']}", data.get("one_sentence_summary", ""), ("## 讲义主题\n" if lecture else "## 研究问题\n") + data.get("research_problem", ""), ("## 主要教学内容\n" if lecture else "## 核心贡献\n") + bullets(data.get("core_contributions", [])), "## 方法与概念\n" + data.get("method_summary", "")]
     for label, key in [("数据集", "datasets"), ("对比方法", "baselines"), ("评价指标", "metrics"), ("实验设置", "experiment_setup"), ("明确缺失或待核对信息", "explicit_missing_information")]:
         sections.append(f"## {label}\n" + bullets(data.get(key, [])))
     rendered = []
@@ -50,22 +51,53 @@ def plan_markdown(data: dict) -> str:
     return "\n\n".join(content)
 
 
-async def plan(store: Store, gateway: DeepSeekGateway, goal: str, hardware: str, paper_id: str | None, sources: list[dict]) -> dict:
-    existing = store.latest_analysis(paper_id) if paper_id else None
-    context = {"analysis": existing["payload"] if existing else None, "source_passages": sources[:8]}
+async def plan(
+    store: Store, gateway: DeepSeekGateway, goal: str, hardware: str,
+    paper_id: str | None, sources: list[dict], *, depth="light",
+    basis_analysis=None, previous_plan: dict | None = None,
+) -> dict:
+    from .context import planning_context
+    prepared = planning_context(store, paper_id, goal) if paper_id else None
+    existing = basis_analysis
+    if existing is None and paper_id and depth == "deep":
+        existing = store.latest_analysis(paper_id)
+    relevant = [s for s in sources if not paper_id or s.get("paper_id") == paper_id]
+    reading = None
+    if existing:
+        data = existing["payload"]
+        reading = {key: str(data.get(key, ""))[:2500] for key in ("title", "one_sentence_summary", "method_summary")}
+        for key in ("datasets", "baselines", "metrics", "experiment_setup", "quality_issues"):
+            reading[key] = [str(item)[:500] for item in data.get(key, [])[:6]]
+        reading["verified_evidence"] = [item for item in data.get("evidence", [])
+                                        if item.get("source_match_status") == "exact" and item.get("claim_support_status") == "supported"][:8]
+    context = {"analysis": reading, "document": prepared, "source_passages": relevant[-10:]}
+    if previous_plan:
+        context["previous_plan"] = {
+            key: previous_plan.get(key, "")[:400]
+            for key in ("reproduction_goal", "hypothesis", "hardware_requirements")
+        }
+        context["previous_plan"]["steps"] = [step["task"][:240] for step in previous_plan.get("reproduction_steps", [])[:6]]
     system = guarded_system_prompt("""
 你是谨慎的实验设计与最小复现规划助手。生成完整 JSON。
 结合用户目标、硬件与给出的资料，明确假设、基线、变量、数据划分、指标和验收标准。
-只有资料中的明确配置才属于原论文；其他参数、耗时、硬件均应写为建议起点或估计。
+以提供的原文片段或已经验证的原文引文确认原论文配置。分析报告中的摘要和未核验字段仅作线索，其他参数、耗时、硬件均应写为建议起点或估计。
 未指定硬件时提供保守方案并说明需用户确认，不要假称已完成实验。
+课程讲义应按其中的概念或应用设计教学验证实验，不要冒充复现原论文实测结果；文档标题冲突时使用文档档案的 display_title。
+如果用户要求简化上一版，保留研究目标，优先给出一个对照、一个主要指标和 2～3 个必要步骤，减少非必要依赖。上一版计划仅供修改参考。
 不要执行代码，不要下载资源。command 字段全部留空。步骤最多 6 项，严格区分验证与训练数据。
 """)
     prompt = f"目标：{goal[:4000]}\n硬件约束：{hardware[:1000] or '未说明，请给保守起点并列出需确认事项'}\n" + untrusted_document_block("experiment_basis", context)
     result = await gateway.structured(ExperimentPlan, system, prompt)
     for step in result.reproduction_steps:
         step.command = ""
-    data = {**result.model_dump(), "basis": "agent_proposal", "paper_id": paper_id}
-    return store.add_artifact("plan", f"{result.reproduction_goal[:100]} · 实验计划", data, plan_markdown(data), paper_id)
+    data = {**result.model_dump(), "basis": "document_guided_proposal" if paper_id else "agent_proposal", "basis_analysis_id": existing["id"] if existing else None, "paper_id": paper_id, "planning_depth": depth, "document_profile": prepared["profile"] if prepared else None, "covered_pages": prepared["covered_pages"] if prepared else [], "source_passages": relevant[-10:], "scope_notice": "数据集、参数、硬件与耗时均为待验证建议，除非明确关联原文；未执行任何实验。"}
+    markdown = plan_markdown(data)
+    if prepared:
+        markdown += "\n\n## 文档依据与范围\n" + prepared["profile"]["display_title"] + " · " + prepared["profile"]["type_label"] + "\n\n" + data["scope_notice"]
+        for source in relevant[-10:]:
+            location = f"PDF 第 {source['page']} 页" if prepared["profile"]["full_text_status"] == "full_text" else "公开摘要 / 元数据段落"
+            markdown += f"\n\n### {location}\n> " + source["quote"].replace("\n", "\n> ")
+    return store.add_artifact("plan", f"{result.reproduction_goal[:100]} · 实验计划", data, markdown, paper_id)
 
 
 

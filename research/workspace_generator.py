@@ -57,7 +57,7 @@ def _build_readme(analysis: PaperAnalysis, source_filename: str) -> str:
 
     return rf"""# 最小论文复现工程
 
-> 本工程由 PaperPilot 根据论文分析结果生成。它只提供工程骨架和复现计划，生成过程没有运行论文代码、安装依赖或访问网络。
+> 本工程由 PaperPilot 根据研究资料与实验计划生成。它只提供工程骨架和复现计划，生成过程没有运行论文代码、安装依赖或访问网络。轻量计划不等于完整论文分析，配置仍需人工核对。
 
 ## 论文与目标
 

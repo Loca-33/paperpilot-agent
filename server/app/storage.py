@@ -111,6 +111,7 @@ class Store:
                 "papers": {"metadata": "TEXT NOT NULL DEFAULT '{}'"},
                 "conversations": {"owner_id": "TEXT NOT NULL DEFAULT 'local'"},
                 "artifacts": {"owner_id": "TEXT NOT NULL DEFAULT 'local'", "cache_key": "TEXT", "workflow_run_id": "TEXT"},
+                "runs": {"outcome": "TEXT NOT NULL DEFAULT 'pending'", "task_type": "TEXT NOT NULL DEFAULT 'auto'"},
             }
             for table, columns in additions.items():
                 existing = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
@@ -149,13 +150,30 @@ class Store:
                     model TEXT NOT NULL,status TEXT NOT NULL,last_node TEXT NOT NULL DEFAULT '',
                     quality TEXT NOT NULL DEFAULT 'pending',artifact_id TEXT,error TEXT,
                     usage TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
-                PRAGMA user_version=2;
+                CREATE TABLE IF NOT EXISTS document_profiles (
+                    paper_id TEXT PRIMARY KEY REFERENCES papers(id) ON DELETE CASCADE,
+                    revision TEXT NOT NULL,version TEXT NOT NULL,payload TEXT NOT NULL,updated_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS tool_invocations (
+                    id TEXT NOT NULL,run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+                    name TEXT NOT NULL,operation_key TEXT NOT NULL,status TEXT NOT NULL,
+                    result TEXT,error_code TEXT,started_at TEXT NOT NULL,finished_at TEXT,
+                    PRIMARY KEY(run_id,id));
+                CREATE INDEX IF NOT EXISTS invocation_run ON tool_invocations(run_id,started_at);
+                CREATE TABLE IF NOT EXISTS semantic_vectors (
+                    chunk_id TEXT NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,
+                    model_version TEXT NOT NULL,text_hash TEXT NOT NULL,vector BLOB NOT NULL,
+                    PRIMARY KEY(chunk_id,model_version));
+                CREATE TABLE IF NOT EXISTS external_references (
+                    id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,provider TEXT NOT NULL,external_id TEXT NOT NULL,
+                    payload TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(owner_id,provider,external_id));
+                PRAGMA user_version=3;
             """)
+            db.execute("UPDATE runs SET outcome=CASE WHEN status='failed' THEN 'failed' ELSE 'unknown' END WHERE outcome='pending' AND status NOT IN ('pending','running')")
 
     def recover_interrupted(self):
         """Called once by the API process, never by maintenance readers."""
         with self.connect() as db:
-            db.execute("UPDATE runs SET status='interrupted',error='服务已重启，请重新发起任务。',updated_at=? WHERE status IN ('pending','running')", (now(),))
+            db.execute("UPDATE runs SET status='interrupted',outcome='unknown',error='服务已重启，请重新发起任务。',updated_at=? WHERE status IN ('pending','running')", (now(),))
             db.execute("UPDATE workflow_runs SET status='interrupted',error='服务已重启，可显式恢复未完成分析。',updated_at=? WHERE status='running'", (now(),))
 
     @contextmanager
@@ -192,12 +210,18 @@ class Store:
         value["read_only"] = value["library_scope"] == "system"
         value["has_pdf"] = (self.pdf_dir / f"{value['id']}.pdf").is_file()
         value["full_text_status"] = value["metadata"].get("full_text_status", "full_text")
+        profile = value.pop('document_profile_payload', None)
+        if profile:
+            data = json.loads(profile)
+            value["document_profile"] = data
+            value["original_title"] = value["title"]
+            value["title"] = data["display_title"]
         if not include_text:
             value.pop("text", None)
         return value
 
     def paper(self, paper_id: str, include_text=False) -> dict | None:
-        row = self.one("""SELECT p.*,c.scope AS library_scope FROM papers p JOIN collections c ON c.id=p.collection_id
+        row = self.one("""SELECT p.*,c.scope AS library_scope,dp.payload AS document_profile_payload FROM papers p JOIN collections c ON c.id=p.collection_id LEFT JOIN document_profiles dp ON dp.paper_id=p.id
             WHERE p.id=? AND (c.scope='system' OR c.owner_id=?)""", (paper_id, LOCAL_OWNER))
         return self._paper_value(row, include_text)
 
@@ -210,8 +234,8 @@ class Store:
             clauses.append("c.scope=?")
             args.append(library_scope)
         rows = self.rows("""SELECT p.id,p.collection_id,p.title,p.filename,p.total_pages,p.indexed_pages,
-            p.character_count,p.created_at,p.metadata,c.scope AS library_scope
-            FROM papers p JOIN collections c ON c.id=p.collection_id WHERE """ + " AND ".join(clauses) + " ORDER BY p.created_at DESC", args)
+            p.character_count,p.created_at,p.metadata,c.scope AS library_scope,dp.payload AS document_profile_payload
+            FROM papers p JOIN collections c ON c.id=p.collection_id LEFT JOIN document_profiles dp ON dp.paper_id=p.id WHERE """ + " AND ".join(clauses) + " ORDER BY p.created_at DESC", args)
         return [self._paper_value(row) for row in rows]
 
     def chunks(self, paper_ids: list[str]) -> list[dict]:

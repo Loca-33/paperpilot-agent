@@ -44,7 +44,7 @@ def ingest(store: Store, content: bytes, filename: str, collection_id: str) -> d
         with store.connect() as db:
             db.execute("INSERT INTO papers(id,collection_id,title,filename,sha256,text,total_pages,indexed_pages,character_count,created_at,metadata) VALUES (?,?,?,?,?,?,?,?,?,?,?)", (
                 paper_id, collection_id, title, safe_name, digest, extracted.text,
-                extracted.total_pages, extracted.analyzed_pages, extracted.character_count, now(), encode({"outline": outline, "full_text_status": "full_text"}),
+                extracted.total_pages, extracted.analyzed_pages, extracted.character_count, now(), encode({"outline": outline, "full_text_status": "full_text", "embedded_title": title}),
             ))
             db.executemany("INSERT INTO chunks VALUES (?,?,?,?,?,?)", [
                 (f"{paper_id}:qa:{i:04d}", paper_id, chunk.page_start, chunk.page_end, chunk.section, chunk.text)
@@ -54,6 +54,8 @@ def ingest(store: Store, content: bytes, filename: str, collection_id: str) -> d
         temporary.unlink(missing_ok=True)
         path.unlink(missing_ok=True)
         raise
+    from .documents import get_profile
+    get_profile(store, paper_id)
     return {**store.paper(paper_id), "duplicate": False}
 
 
@@ -70,7 +72,7 @@ def choose_scope(store: Store, paper_ids: list[str], collection_id: str | None, 
     return [paper["id"] for paper in papers]
 
 
-def _best_excerpt(chunk: PaperChunk, query: str) -> tuple[int, str]:
+def _best_excerpt(chunk: PaperChunk, query: str, *, semantic=False) -> tuple[int, str]:
     terms = set(tokenize(query))
     candidates: list[tuple[float, int, str]] = []
     pages = split_page_texts(chunk.text)
@@ -88,6 +90,18 @@ def _best_excerpt(chunk: PaperChunk, query: str) -> tuple[int, str]:
                 candidates.append((score, page, quote))
     if not candidates:
         return chunk.page_start, ""
+    if semantic and len(candidates) > 1:
+        try:
+            from research.semantic import get_encoder, model_directory, query_vector
+            encoder = get_encoder(str(model_directory()))
+            if encoder:
+                selected = sorted(candidates, key=lambda item: item[0], reverse=True)[:16]
+                vectors = encoder.encode([item[2] for item in selected])
+                scores = vectors @ query_vector(query, str(model_directory()))
+                index = max(range(len(selected)), key=lambda i: float(scores[i]) + min(selected[i][0], .2))
+                return selected[index][1], selected[index][2]
+        except Exception:
+            pass  # Lexical excerpts remain available if local inference fails.
     _, page, quote = max(candidates, key=lambda item: item[0])
     return page, quote
 
@@ -97,9 +111,18 @@ def search(store: Store, paper_ids: list[str], query: str, limit: int = 6) -> tu
     if len(rows) > 8000:
         raise ValueError("当前检索范围过大，请缩小到具体论文或较小论文库。")
     chunks = [PaperChunk(chunk_id=row["id"], page_start=row["page_start"], page_end=row["page_end"], section=row["section"], text=row["text"]) for row in rows]
-    ranked = retrieve_chunks(chunks, query, top_k=max(12, limit))
+    from .semantic_index import semantic_scores
+    semantics, semantic_info = semantic_scores(store, rows, query)
+    ranked = retrieve_chunks(chunks, query, top_k=max(12, limit), semantic_scores=semantics)
     confidence = assess_retrieval_confidence(ranked, route_query(query))
-    summary = {"level": confidence.level, "reason": confidence.reason, "engine": "BM25 + 章节意图", "scope_papers": len(paper_ids)}
+    # E5 cosine similarities have a higher baseline than normalized BM25.
+    # A semantic-only candidate needs a conservative absolute floor; never
+    # promote a relatively best but unrelated passage merely because it ranks first.
+    semantic_only = semantics and ranked and not any(r.lexical_score > 0 or r.exact_phrase_match for r in ranked[:3])
+    if semantic_only and max(semantics.values()) < 0.78:
+        from dataclasses import replace
+        confidence = replace(confidence, level="low", reason="语义候选未达到最低可靠性要求，请指定概念、章节或改写问题。")
+    summary = {"level": confidence.level, "reason": confidence.reason, "engine": "BM25 + 本地多语言向量 + 章节意图" if semantics else "BM25 + 章节意图", "scope_papers": len(paper_ids), "semantic": semantic_info, "semantic_raw_max": max(semantics.values()) if semantics else None}
     if confidence.level == "low":
         return [], summary
     by_chunk = {row["id"]: row for row in rows}
@@ -110,17 +133,17 @@ def search(store: Store, paper_ids: list[str], query: str, limit: int = 6) -> tu
     seen_papers = set()
     for result in ranked:
         paper_id = by_chunk[result.chunk.chunk_id]["paper_id"]
-        if paper_id not in seen_papers and result.lexical_score > 0:
+        if paper_id not in seen_papers and (result.lexical_score > 0 or (result.semantic_score or 0) >= 0.78):
             seen_papers.add(paper_id)
             ordered.append(result)
     ordered_ids = {item.chunk.chunk_id for item in ordered}
     ordered.extend(item for item in ranked if item.chunk.chunk_id not in ordered_ids)
     found = []
     for result in ordered:
-        if result.lexical_score <= 0 and not result.section_relevant:
+        if result.lexical_score <= 0 and not result.section_relevant and (result.semantic_score or 0) < 0.78:
             continue
         paper_id = by_chunk[result.chunk.chunk_id]["paper_id"]
-        page, quote = _best_excerpt(result.chunk, query)
+        page, quote = _best_excerpt(result.chunk, query, semantic=(result.semantic_score or 0) >= .78)
         full_paper = store.paper(paper_id, include_text=True)
         page_text = split_page_texts(full_paper["text"]).get(page, "")
         if not quote or quote not in page_text:

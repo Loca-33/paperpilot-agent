@@ -42,3 +42,12 @@ SOFTWARE.
 https://github.com/Zhongye1/KnowAgenticRAG was considered as a reference for separating conversations, document storage and retrieval tools. Its source code is not included, and its infrastructure is not a runtime dependency of this implementation.
 
 Other Python and npm dependencies retain their respective licenses. In particular, PyMuPDF is distributed under AGPL/commercial licensing; the miiflow MIT notice does not replace the licenses of other dependencies. Review dependency licenses when redistributing an application or container image.
+
+## Optional local multilingual embeddings
+
+- Model: intfloat/multilingual-e5-small (MIT), quantized ONNX conversion by Xenova.
+- Source: https://huggingface.co/Xenova/multilingual-e5-small
+- Pinned revision: `761b726dd34fb83930e26aab4e9ac3899aa1fa78`.
+- Files, sizes and SHA256 are pinned in `research/semantic.py`. Assets are optional downloads, not included in the Git repository or container image.
+- Runtime: ONNX Runtime (MIT), Hugging Face tokenizers (Apache-2.0), NumPy (BSD-3-Clause). Upstream licenses apply to redistributed assets.
+- Model license: https://huggingface.co/intfloat/multilingual-e5-small/blob/main/LICENSE

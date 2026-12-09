@@ -1,4 +1,4 @@
-"""Ephemeral BYOK sessions for a loopback-only, single-user workspace."""
+"""In-memory browser sessions and run ownership for the local workspace."""
 
 import hashlib
 import secrets
@@ -27,9 +27,9 @@ class Sessions:
         self.prune()
         return self.values.get(token or "")
 
-    def create(self) -> Session:
+    def create(self, *, saved_token: str | None = None, api_key: str = "", model: str = DEFAULT_MODEL) -> Session:
         self.prune()
-        value = Session(secrets.token_urlsafe(32))
+        value = Session(saved_token or secrets.token_urlsafe(32), api_key=api_key, model=model)
         self.values[value.token] = value
         return value
 

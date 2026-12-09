@@ -93,7 +93,11 @@ def test_malformed_and_oversized_source_responses_fail_closed(external_transport
 
 
 def test_papers_only_generated_artifact_is_accessible_without_free_text_citation():
-    tools = SimpleNamespace(sources={}, external_papers=[], artifacts=[{"id": "report-001", "kind": "analysis"}])
-    answer, metadata = asyncio.run(review_answer("Uncited model prose must not become a paper fact.", tools, "papers", lambda *args: None))
+    markdown = "# 论文分析\n\n## 原文证据\n> Keyword retrieval is the baseline."
+    store = SimpleNamespace(artifact=lambda artifact_id: {"markdown": markdown} if artifact_id == "report-001" else None)
+    tools = SimpleNamespace(sources={}, external_papers=[], artifacts=[{"id": "report-001", "kind": "analysis"}], store=store)
+    events = []
+    answer, metadata = asyncio.run(review_answer("Uncited model prose must not become a paper fact.", tools, "papers", lambda name, data: events.append((name, data))))
     assert metadata["basis"] == "artifact"
-    assert "打开报告" in answer and "Uncited" not in answer
+    assert answer == markdown
+    assert "".join(data["text"] for name, data in events if name == "token") == markdown

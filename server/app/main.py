@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import sqlite3
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote
@@ -17,9 +18,13 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from research.models import PaperAnalysis, ReproductionPlan
 from research.workspace_generator import build_reproduction_workspace
 
-from .config import ALLOWED_ORIGINS, COOKIE_NAME, DATA_DIR, DEFAULT_MODEL, MAX_UPLOAD_BYTES, ROOT, SESSION_SECONDS
+from .config import (
+    ALLOWED_ORIGINS, COOKIE_NAME, DATA_DIR, DEFAULT_MODEL, MAX_UPLOAD_BYTES,
+    ROOT, SAVED_CREDENTIAL_COOKIE_SECONDS, SESSION_SECONDS,
+)
+from .credential_vault import CredentialStorageError, CredentialVault
 from .library import choose_scope, ingest
-from .schemas import ConversationInput, CredentialsInput, NameInput, RunInput, NoteInput, ResumeInput
+from .schemas import ConversationInput, CredentialsInput, NameInput, RunInput, NoteInput, ResumeInput, ReferenceInput
 from .sessions import Session, Sessions
 from .storage import Store, encode, now, uid
 
@@ -31,19 +36,36 @@ def create_app(data_dir: Path | None = None, gateway_factory=None, *, seed_syste
     if seed_system:
         from .catalog import install_catalog
         install_catalog(store)
+    from .documents import refresh_personal_profiles
+    from .semantic_index import index_status, index_pending
+    refresh_personal_profiles(store)
     sessions = Sessions()
+    vault = CredentialVault(store.root)
     manager = RunManager(store, gateway_factory=gateway_factory)
     uploads = asyncio.Semaphore(2)
 
     @asynccontextmanager
     async def lifespan(app):
-        yield
-        await manager.close()
-        for value in sessions.values.values():
-            value.api_key = ""
-        sessions.values.clear()
+        stopping = threading.Event()
+        async def maintain_index():
+            while not stopping.is_set():
+                info = index_status(store)
+                if info["available"] and info["indexed_chunks"] < info["total_chunks"]:
+                    await asyncio.to_thread(index_pending, store, stop_event=stopping)
+                await asyncio.sleep(5)
+        indexing = asyncio.create_task(maintain_index())
+        try:
+            yield
+        finally:
+            stopping.set()
+            indexing.cancel()
+            await asyncio.gather(indexing, return_exceptions=True)
+            await manager.close()
+            for value in sessions.values.values():
+                value.api_key = ""
+            sessions.values.clear()
 
-    app = FastAPI(title="PaperPilot Research Workspace", version="3.0.0", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+    app = FastAPI(title="PaperPilot Research Workspace", version="3.1.0", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
     app.state.store, app.state.sessions, app.state.manager = store, sessions, manager
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver", "backend"])
 
@@ -73,14 +95,34 @@ def create_app(data_dir: Path | None = None, gateway_factory=None, *, seed_syste
         # ValidationError normally echoes rejected input, including passwords.
         return JSONResponse({"detail": "输入格式或长度不符合要求，请检查后重试。"}, status_code=422)
 
+    def find_session(token: str | None) -> Session | None:
+        value = sessions.get(token)
+        if value:
+            return value
+        try:
+            saved = vault.load(token)
+        except CredentialStorageError:
+            raise HTTPException(503, "无法读取本机的 DeepSeek 配置，请检查数据目录后重试。") from None
+        if saved is None:
+            return None
+        api_key, model = saved
+        return sessions.create(saved_token=token, api_key=api_key, model=model)
+
+    def set_session_cookie(request: Request, response: Response, value: Session):
+        max_age = SAVED_CREDENTIAL_COOKIE_SECONDS if value.api_key else SESSION_SECONDS
+        response.set_cookie(
+            COOKIE_NAME, value.token, httponly=True, samesite="strict",
+            secure=request.url.scheme == "https", max_age=max_age, path="/",
+        )
+
     async def session_required(request: Request) -> Session:
-        value = sessions.get(request.cookies.get(COOKIE_NAME))
+        value = find_session(request.cookies.get(COOKIE_NAME))
         if not value:
-            raise HTTPException(401, "当前会话已过期，请刷新页面并重新填写 API Key。")
+            raise HTTPException(401, "当前会话已过期，请刷新页面重新连接。")
         return value
 
     def session_info(value: Session) -> dict:
-        return {"configured": bool(value.api_key), "model": value.model, "workspace": "local-single-user", "engine": "miiflow-agent 2.0.1 + LangGraph", "version": "3.0.0"}
+        return {"configured": bool(value.api_key), "model": value.model, "workspace": "local-single-user", "engine": "miiflow-agent 2.0.1 + LangGraph", "version": "3.1.0"}
 
     def paper_required(paper_id: str):
         paper = store.paper(paper_id)
@@ -103,30 +145,47 @@ def create_app(data_dir: Path | None = None, gateway_factory=None, *, seed_syste
 
     @app.get("/api/v1/health")
     async def health():
-        return {"status": "ok", "version": "3.0.0", "engine": "miiflow-agent 2.0.1 + LangGraph"}
+        return {"status": "ok", "version": "3.1.0", "engine": "miiflow-agent 2.0.1 + LangGraph"}
 
     @app.get("/api/v1/session")
     async def bootstrap(request: Request, response: Response):
-        value = sessions.get(request.cookies.get(COOKIE_NAME))
+        value = find_session(request.cookies.get(COOKIE_NAME))
         if not value:
             value = sessions.create()
-            response.set_cookie(COOKIE_NAME, value.token, httponly=True, samesite="strict", secure=request.url.scheme == "https", max_age=SESSION_SECONDS, path="/")
+            set_session_cookie(request, response, value)
+        elif value.api_key:
+            set_session_cookie(request, response, value)
         return session_info(value)
 
     @app.put("/api/v1/session/credentials")
-    async def credentials(body: CredentialsInput, value: Session = Depends(session_required)):
-        key, model = body.api_key.strip(), body.model.strip()
-        if not key or any(ord(char) < 33 or ord(char) > 126 for char in key):
+    async def credentials(
+        request: Request, response: Response, body: CredentialsInput,
+        value: Session = Depends(session_required),
+    ):
+        key = value.api_key if body.api_key is None else body.api_key.strip()
+        model = value.model if body.model is None else body.model.strip()
+        if not key:
+            raise HTTPException(422, "请填写 DeepSeek API Key。")
+        if not re.fullmatch(r"[!-~]{10,512}", key):
             raise HTTPException(422, "API Key 格式不正确。")
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", model):
             raise HTTPException(422, "模型名称应使用官方模型 ID。")
+        try:
+            vault.save(value.token, key, model)
+        except CredentialStorageError:
+            raise HTTPException(503, "无法保存 DeepSeek 配置，请检查数据目录的写入权限。") from None
         value.api_key, value.model = key, model
+        set_session_cookie(request, response, value)
         return session_info(value)
 
     @app.delete("/api/v1/session/credentials")
     async def clear_credentials(value: Session = Depends(session_required)):
+        try:
+            vault.clear(value.token)
+        except CredentialStorageError:
+            raise HTTPException(503, "无法清除 DeepSeek 配置，请检查数据目录的写入权限。") from None
+        value.api_key, value.model = "", DEFAULT_MODEL
         await manager.cancel_session(value.fingerprint)
-        value.api_key = ""
         return session_info(value)
 
     @app.get("/api/v1/collections")
@@ -147,6 +206,10 @@ def create_app(data_dir: Path | None = None, gateway_factory=None, *, seed_syste
             raise HTTPException(422, "论文库范围无效。")
         rows = store.papers(collection_id, library_scope)
         return sorted(rows, key=lambda p: p["metadata"].get("citation_count", 0), reverse=True) if library_scope == "system" else rows
+
+    @app.get("/api/v1/index/status")
+    async def semantic_index_status(value: Session = Depends(session_required)):
+        return index_status(store)
 
     @app.post("/api/v1/papers", status_code=201)
     async def upload_paper(file: UploadFile = File(...), collection_id: str = Form("library"), value: Session = Depends(session_required)):
@@ -174,6 +237,25 @@ def create_app(data_dir: Path | None = None, gateway_factory=None, *, seed_syste
 
     @app.get("/api/v1/papers/{paper_id}")
     async def paper_detail(paper_id: str, value: Session = Depends(session_required)):
+        return paper_required(paper_id)
+
+    @app.get("/api/v1/papers/{paper_id}/profile")
+    async def document_profile(paper_id: str, value: Session = Depends(session_required)):
+        paper_required(paper_id)
+        from .documents import get_profile
+        return {**get_profile(store, paper_id), "semantic_index": index_status(store, paper_id)}
+
+    @app.patch("/api/v1/papers/{paper_id}")
+    async def rename_paper(paper_id: str, body: NameInput, value: Session = Depends(session_required)):
+        paper = paper_required(paper_id)
+        if paper["read_only"]:
+            raise HTTPException(403, "系统论文库只读，不能修改标题。")
+        if not body.name.strip():
+            raise HTTPException(422, "标题不能为空。")
+        metadata = {**paper["metadata"], "display_title_override": body.name.strip()}
+        store.execute("UPDATE papers SET metadata=? WHERE id=?", (encode(metadata), paper_id))
+        from .documents import get_profile
+        get_profile(store, paper_id, refresh=True)
         return paper_required(paper_id)
 
     @app.get("/api/v1/papers/{paper_id}/file")
@@ -249,6 +331,21 @@ def create_app(data_dir: Path | None = None, gateway_factory=None, *, seed_syste
             return await search_external(query, 8, sort)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    @app.get("/api/v1/references")
+    async def references(value: Session = Depends(session_required)):
+        from .references import list_references
+        return list_references(store)
+
+    @app.post("/api/v1/references", status_code=201)
+    async def save_reference(body: ReferenceInput, value: Session = Depends(session_required)):
+        from .references import save_reference as save
+        return save(store, body.model_dump())
+
+    @app.delete("/api/v1/references/{reference_id}", status_code=204)
+    async def delete_reference(reference_id: str, value: Session = Depends(session_required)):
+        store.execute("DELETE FROM external_references WHERE id=? AND owner_id='local'", (reference_id,))
+        return Response(status_code=204)
 
     @app.get("/api/v1/notes")
     async def notes(query: str = "", value: Session = Depends(session_required)):
@@ -342,18 +439,20 @@ def create_app(data_dir: Path | None = None, gateway_factory=None, *, seed_syste
         run_id, timestamp = uid(), now()
         try:
             with store.connect() as db:
-                db.execute("INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?)", (run_id, conversation_id, value.fingerprint, body.request_id, "pending", encode(settings), None, None, timestamp, timestamp))
+                db.execute("INSERT INTO runs(id,conversation_id,session_hash,request_id,status,settings,error,output_message_id,created_at,updated_at,task_type) VALUES (?,?,?,?,?,?,?,?,?,?,?)", (run_id, conversation_id, value.fingerprint, body.request_id, "pending", encode(settings), None, None, timestamp, timestamp, body.task_type))
                 db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?)", (uid(), conversation_id, "user", text, "{}", timestamp))
                 db.execute("UPDATE conversations SET settings=?,updated_at=? WHERE id=?", (encode(settings), timestamp, conversation_id))
         except sqlite3.IntegrityError:
             raise HTTPException(409, "这段对话已有任务正在运行，请等待或停止后重试。")
-        manager.start(run_id, conversation_id, text, body.source_mode, scope, value.api_key, value.model, body.resume_workflow_id)
+        manager.start(run_id, conversation_id, text, body.source_mode, scope, value.api_key, value.model, body.resume_workflow_id, body.task_type, body.paper_ids)
         return {"id": run_id, "status": "pending"}
 
     @app.get("/api/v1/runs/{run_id}")
     async def run_detail(run_id: str, value: Session = Depends(session_required)):
         run = run_required(run_id, value)
-        return {key: run[key] for key in ("id", "conversation_id", "status", "error", "created_at", "updated_at", "output_message_id")}
+        result = {key: run[key] for key in ("id", "conversation_id", "status", "outcome", "task_type", "error", "created_at", "updated_at", "output_message_id")}
+        result["tools"] = store.rows("SELECT id,name,status,error_code,started_at,finished_at FROM tool_invocations WHERE run_id=? ORDER BY started_at", (run_id,))
+        return result
 
     @app.post("/api/v1/runs/{run_id}/cancel")
     async def cancel_run(run_id: str, value: Session = Depends(session_required)):
@@ -375,17 +474,24 @@ def create_app(data_dir: Path | None = None, gateway_factory=None, *, seed_syste
             while True:
                 if await request.is_disconnected():
                     return
+                # Read status first. A run can finish while a chunk is in flight;
+                # reading it last could close the stream before its remaining text.
+                run = store.one("SELECT status,error,outcome FROM runs WHERE id=?", (run_id,))
+                if not run:
+                    return
                 rows = store.events(run_id, cursor)
                 for row in rows:
                     cursor = row["seq"]
                     yield f"id: {cursor}\nevent: {row['event']}\ndata: {encode(row['data'])}\n\n"
-                run = store.one("SELECT status,error FROM runs WHERE id=?", (run_id,))
+                    if row["event"] in {"complete", "failed", "cancelled", "interrupted"}:
+                        return
+                if len(rows) == 200:
+                    continue
                 if run["status"] not in {"pending", "running"}:
-                    if rows and len(rows) == 200:
-                        continue
                     # Terminal event also closes a fresh/reconnected stream.
                     event = "complete" if run["status"] == "completed" else run["status"]
-                    yield f"id: {cursor + 1}\nevent: {event}\ndata: {encode({'message': run['error'] or '', 'run_id': run_id})}\n\n"
+                    terminal = {"message": run["error"] or "", "run_id": run_id, "outcome": run["outcome"]}
+                    yield f"id: {cursor + 1}\nevent: {event}\ndata: {encode(terminal)}\n\n"
                     return
                 ticks += 1
                 if ticks % 25 == 0:
@@ -415,10 +521,13 @@ def create_app(data_dir: Path | None = None, gateway_factory=None, *, seed_syste
         elif format == "json":
             content, media = json.dumps(artifact["payload"], ensure_ascii=False, indent=2).encode(), "application/json"
         elif format == "zip" and artifact["kind"] == "plan" and artifact["paper_id"]:
-            reading = store.latest_analysis(artifact["paper_id"])
-            if not reading:
-                raise HTTPException(400, "请先为该论文生成分析，再创建复现工程。")
-            facts = reading["payload"]
+            basis_id = artifact["payload"].get("basis_analysis_id")
+            reading = store.artifact(basis_id) if basis_id else store.latest_analysis(artifact["paper_id"]) if "planning_depth" not in artifact["payload"] else None
+            if reading and reading["paper_id"] != artifact["paper_id"]:
+                reading = None
+            # A light plan intentionally does not create a full analysis. Its
+            # safe skeleton must still be downloadable without another API call.
+            facts = reading["payload"] if reading else {"title": paper["title"], "explicit_missing_information": ["本工程基于轻量实验建议生成，未提取完整论文事实；配置需要人工核对。"]}
             plan = ReproductionPlan.model_validate(artifact["payload"])
             analysis = PaperAnalysis(
                 title=facts.get("title", "未找到"), authors=facts.get("authors", []),

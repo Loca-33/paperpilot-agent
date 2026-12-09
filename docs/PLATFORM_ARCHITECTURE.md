@@ -2,7 +2,7 @@
 
 ## 运行层次
 
-React 工作台通过 HTTP 和 SSE 连接 FastAPI。API 只创建有界任务、管理资料和返回成果；miiflow 决定是否检索、补读、分析、比较或保存笔记。论文分析工具内部调用独立的异步 LangGraph。
+React 工作台通过 HTTP 和 SSE 连接 FastAPI。API 创建有界任务、管理资料并通过 SSE 返回进度。外层 LangGraph 分类任务、准备文档档案、选择执行路径并核对成果；开放任务由 miiflow 完成工具决策，明确成果任务直接调用共享工具层。论文分析工具内部调用独立的异步 LangGraph。
 
 ```text
 web/
@@ -64,12 +64,12 @@ API 重启时将活动任务标记为 interrupted。用户在论文详情明确�
 
 网页 SSE 重连只重放已保存的进度事件，不提交新模型任务。运行过程的 workflow_step 事件与模型文字增量分开。
 
-## 13 个工具
+## 16 个工具
 
 | 工具 | 能力 |
 | --- | --- |
 | search_papers | 当前范围内的论文标题与元数据 |
-| search_evidence | BM25、术语扩展、章节意图和置信度门控 |
+| search_evidence | BM25、本地多语言 E5、术语扩展、章节意图和绝对置信度门控 |
 | read_paper_content | 按物理页补读，单次 1～4 页 |
 | get_saved_analysis | 读取已有个人分析与原文线索 |
 | analyze_paper | 调用 LangGraph，支持关注重点、刷新和显式恢复 |
@@ -77,7 +77,7 @@ API 重启时将活动任务标记为 interrupted。用户在论文详情明确�
 | read_paper_section | 根据 section_id 补读章节并注明截断 |
 | extract_experiment_results | 生成有证据状态的实验结果表 |
 | compare_papers | 覆盖 2～6 篇论文并检查协议差异 |
-| plan_experiment | 使用已保存分析与用户条件生成实验计划 |
+| plan_experiment | 默认轻量按需读文；deep 模式可使用完整分析；生成待验证计划 |
 | save_research_note | 用户明确要求时保存个人笔记 |
 | search_research_notes | 跨对话查找当前本地用户的笔记 |
 | search_external_papers | OpenAlex 元数据发现；限流时切换 arXiv/Crossref，标注真实来源，不下载、不自动入库 |
@@ -114,3 +114,17 @@ PDF 原文、OpenAlex 摘要/元数据、外部发现记录、模型背景解释
 当前测试运行真实 miiflow 与 LangGraph，模型网络使用 MockTransport。验证包括恢复时不重跑已完成节点、Key 不进入检查点、语义失败有限补取、截断后保留其他阶段结果、缓存和刷新、数值表、逐篇比较、笔记与系统只读，以及旧数据库迁移。
 
 公开论文元数据与 PDF 已实际获取；没有读取用户旧 .env 或使用真实 DeepSeek Key 做收费测试。旧版回归测试仍独立运行。
+
+## 3.1 外层任务图与执行记录
+
+`workflows/research_graph.py`：classify → prepare → execute → verify → finalize。外层任务图不持久化检查点；原分析子图保留 AsyncSqliteSaver。任务图状态不包含 API Key。
+
+新增工具：`get_document_profile`、`locate_evidence_quote`、`save_external_reference`。只读系统资料约束不变，文档档案和语义向量存于独立派生表。
+
+`stream_protocol.py` 将增量参数转为 miiflow 所需累计快照，支持交错多调用和 usage 尾包；参数完整校验后才能执行。`tool_runtime.py` 统一状态、限次、超时、写操作互斥和同轮幂等，持久化脱敏结果。SDK 执行前校验失败也转成工具失败记录。没有把原始 SDK 错误或模型的思维链发送到前端。
+
+`runs.status` 表示 pending/running/completed/failed/cancelled/interrupted，`outcome` 独立表示 fulfilled/partial/failed/abstained/needs_input/unknown；历史记录不追溯推断为成功。
+
+`answer_review.py` 提取逐条事实、保持原句与引用，逐条核验；无引用事实不能借用其他结论的证据。规则分句和模型语义判断仍有边界，界面保留人工核对入口，不宣称证明了论文结论。
+
+`research/semantic.py` 在 CPU 上运行固定 ONNX 模型。`semantic_index.py` 将按分块文本摘要和模型版本缓存的向量写入 SQLite；检索只读取当前论文范围的向量。后台准备索引，不在用户检索期间下载模型。缺失或失败时降级。

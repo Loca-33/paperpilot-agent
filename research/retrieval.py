@@ -7,12 +7,13 @@ from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from .models import PaperChunk, RetrievalConfidenceLevel
+from .chunking import strip_page_markers
+from .models import PaperChunk
 
 
 _ENGLISH_OR_NUMBER = re.compile(r"[a-z][a-z0-9_-]*|\d+(?:\.\d+)?", re.I)
 _CHINESE_SEQUENCE = re.compile(r"[\u3400-\u9fff]+")
-_NUMBER_PATTERN = re.compile(r"\d+(?:\.\d+)?")
+_NUMBER_PATTERN = re.compile(r"(?<![a-z0-9_.])\d+(?:\.\d+)?(?![a-z0-9_]|\.\d)", re.I)
 
 _STOPWORDS = {
     "a", "an", "and", "are", "as", "at", "be", "by", "for", "from",
@@ -21,6 +22,15 @@ _STOPWORDS = {
     "哪些", "如何", "怎么", "是否", "什么", "这个", "这些", "论文", "文章",
     "请问",
 }
+
+_WEAK_MATCH_TERMS = frozenset({
+    "about", "analysis", "approach", "article", "describe", "evaluation", "experiment",
+    "experimental", "explain", "main", "method", "metrics", "model", "overview",
+    "paper", "performance", "report", "reported", "reports", "research", "result",
+    "results", "score", "setup", "study", "summary", "use", "used", "uses",
+    "研究", "实验", "结果", "模型", "方法", "表现", "指标", "报告", "写了", "提到", "使用", "采用",
+    "多少", "几种", "什么", "的是", "的是什", "数据", "有没有", "有没", "没有", "了什",
+})
 
 _QUERY_EXPANSIONS = {
     "论文主题": ("paper", "topic", "main", "idea", "abstract", "overview"),
@@ -58,6 +68,16 @@ _QUERY_EXPANSIONS = {
     "评价指标": ("metric", "metrics", "evaluation"),
     "指标": ("metric", "metrics", "evaluation"),
     "准确率": ("accuracy",),
+    "宏平均": ("macro",),
+    "微平均": ("micro",),
+    "固定测试集": ("fixed", "test", "split", "test-set"),
+    "测试集": ("test", "split", "held-out"),
+    "工单": ("ticket", "tickets"),
+    "划分": ("split", "partition"),
+    "多数类": ("majority", "majority-class"),
+    "逻辑回归": ("logistic", "regression"),
+    "日语": ("japanese",),
+    "日文": ("japanese",),
     "表格": ("table",),
     "图表": ("figure", "table"),
     "结果": ("result", "results", "performance"),
@@ -272,15 +292,6 @@ class RetrievedChunk:
     section_relevant: bool = False
 
 
-@dataclass(frozen=True)
-class RetrievalConfidenceAssessment:
-    """Absolute-confidence decision made before a QA model call."""
-
-    level: RetrievalConfidenceLevel
-    reason: str
-    signals: tuple[str, ...] = ()
-
-
 def _normalize(text: str) -> str:
     return unicodedata.normalize("NFKC", text).casefold()
 
@@ -316,6 +327,13 @@ def tokenize(text: str) -> list[str]:
 
     normalized = _normalize(text)
     tokens = [token for token in _ENGLISH_OR_NUMBER.findall(normalized) if token not in _STOPWORDS]
+    # Keep both the full identifier and useful components of hyphenated terms
+    # such as macro-F1 and majority-class.
+    components = [
+        part for token in tokens if "-" in token
+        for part in token.split("-") if len(part) >= 2 and part not in _STOPWORDS
+    ]
+    tokens.extend(components)
     for sequence in _CHINESE_SEQUENCE.findall(normalized):
         if len(sequence) == 1:
             if sequence not in _STOPWORDS:
@@ -339,6 +357,23 @@ def _query_tokens(query: str, route: QueryRoute) -> list[str]:
             tokens.extend(expansions)
     tokens.extend(route.expansion_terms)
     return [token for token in tokens if token not in _STOPWORDS]
+
+
+def query_terms(query: str, route: QueryRoute) -> set[str]:
+    return set(_query_tokens(query, route))
+
+
+def informative_terms(terms: set[str]) -> set[str]:
+    return {term for term in terms - _WEAK_MATCH_TERMS if not _NUMBER_PATTERN.fullmatch(term)}
+
+
+def query_phrase(query: str) -> re.Pattern | None:
+    text = " ".join(_normalize(query).split()).strip(" ?!。？！")
+    if len(text) < 4:
+        return None
+    left = r"(?<![a-z0-9_.])" if re.match(r"[a-z0-9]", text) else ""
+    right = r"(?![a-z0-9_]|\.\d)" if re.search(r"[a-z0-9]$", text) else ""
+    return re.compile(left + re.escape(text) + right)
 
 
 def infer_sections(query: str) -> set[str]:
@@ -399,97 +434,6 @@ def _select_diverse(
     return selected[:top_k]
 
 
-def assess_retrieval_confidence(
-    results: list[RetrievedChunk],
-    route: QueryRoute,
-) -> RetrievalConfidenceAssessment:
-    """Decide whether retrieved chunks are reliable enough for a model call.
-
-    Ranking is necessarily relative to the current paper.  This gate instead
-    uses absolute lexical and semantic signals, plus explicit phrase, intent,
-    and section evidence, so a merely top-ranked but unrelated chunk does not
-    become model context.
-    """
-
-    if not results:
-        return RetrievalConfidenceAssessment(
-            level="low",
-            reason="没有检索到候选分块。",
-        )
-
-    best_lexical = max(item.lexical_score for item in results)
-    semantic_scores = [
-        item.semantic_score
-        for item in results
-        if item.semantic_score is not None
-    ]
-    best_semantic = max(semantic_scores) if semantic_scores else None
-    exact_phrase_match = any(item.exact_phrase_match for item in results)
-    matched_term_count = max(
-        (len(item.matched_terms) for item in results),
-        default=0,
-    )
-    has_intent = bool(route.intents)
-    intent_section_match = has_intent and any(
-        item.section_relevant for item in results
-    )
-
-    # These thresholds intentionally use raw, non-ranked scores. They are
-    # conservative enough to stop weak top-K fallbacks while retaining broad
-    # paper questions whose intent maps to a suitable section.
-    lexical_evidence = best_lexical >= 0.35 or matched_term_count >= 1
-    strong_lexical = best_lexical >= 1.15 or matched_term_count >= 2
-    semantic_evidence = best_semantic is not None and best_semantic >= 0.50
-    strong_semantic = best_semantic is not None and best_semantic >= 0.70
-    broad_intent_fallback = route.broad_question and intent_section_match
-
-    signals: list[str] = []
-    if lexical_evidence:
-        signals.append(f"BM25 原始分数 {best_lexical:.2f}")
-    if semantic_evidence and best_semantic is not None:
-        signals.append(f"语义原始分数 {best_semantic:.2f}")
-    if exact_phrase_match:
-        signals.append("完整短语匹配")
-    if has_intent:
-        signals.append("已识别问题意图")
-    if intent_section_match:
-        signals.append("命中意图相关章节")
-
-    if (
-        exact_phrase_match
-        or best_lexical >= 1.50
-        or (strong_semantic and (lexical_evidence or intent_section_match))
-        or (strong_lexical and intent_section_match)
-    ):
-        return RetrievalConfidenceAssessment(
-            level="high",
-            reason=(
-                "检索置信度高：候选分块具有充分的绝对匹配信号，"
-                "允许进入回答与证据核验。"
-            ),
-            signals=tuple(signals),
-        )
-
-    if lexical_evidence or semantic_evidence or broad_intent_fallback:
-        return RetrievalConfidenceAssessment(
-            level="medium",
-            reason=(
-                "检索置信度中：已找到可用候选，但仍会通过后续原文证据核验"
-                "限制回答范围。"
-            ),
-            signals=tuple(signals),
-        )
-
-    return RetrievalConfidenceAssessment(
-        level="low",
-        reason=(
-            "检索置信度低：未达到最低的 BM25 或语义匹配阈值，"
-            "也没有命中可支撑该问题的意图章节。"
-        ),
-        signals=tuple(signals),
-    )
-
-
 def retrieve_chunks(
     chunks: list[PaperChunk],
     query: str,
@@ -517,7 +461,8 @@ def retrieve_chunks(
     route_sections = set(route.preferred_sections)
     route_sections.update(infer_sections(query))
     preferred_sections = {section} if section is not None else set(route_sections)
-    document_tokens = [tokenize(f"{chunk.section or ''} {chunk.text}") for chunk in candidates]
+    documents = [strip_page_markers(chunk.text) for chunk in candidates]
+    document_tokens = [tokenize(text) for text in documents]
     token_sets = {chunk.chunk_id: set(tokens) for chunk, tokens in zip(candidates, document_tokens)}
     average_length = sum(map(len, document_tokens)) / max(1, len(document_tokens))
     document_frequency: Counter[str] = Counter()
@@ -526,13 +471,13 @@ def retrieve_chunks(
 
     query_terms = set(query_tokens)
     query_numbers = set(_NUMBER_PATTERN.findall(_normalize(query)))
-    normalized_query = re.sub(r"\s+", " ", _normalize(query)).strip()
+    phrase = query_phrase(query)
     document_count = len(candidates)
     lexical_values: dict[str, float] = {}
     matched_by_chunk: dict[str, tuple[str, ...]] = {}
     exact_by_chunk: dict[str, bool] = {}
 
-    for chunk, tokens in zip(candidates, document_tokens):
+    for chunk, text, tokens in zip(candidates, documents, document_tokens):
         frequencies = Counter(tokens)
         document_length = len(tokens)
         matched_terms = query_terms.intersection(frequencies)
@@ -547,11 +492,12 @@ def retrieve_chunks(
             score += inverse_document_frequency * (
                 frequency * (k1 + 1) / (frequency + k1 * length_normalization)
             )
-        normalized_document = _normalize(chunk.text)
+        normalized_document = re.sub(r"\s+", " ", _normalize(text))
         matching_numbers = query_numbers.intersection(_NUMBER_PATTERN.findall(normalized_document))
-        score += 1.5 * len(matching_numbers)
+        if informative_terms(matched_terms):
+            score += 1.5 * len(matching_numbers)
         score += 0.15 * len(matched_terms)
-        exact_match = len(normalized_query) >= 4 and normalized_query in normalized_document
+        exact_match = bool(phrase and phrase.search(normalized_document))
         if exact_match:
             score += 3.0
         lexical_values[chunk.chunk_id] = score

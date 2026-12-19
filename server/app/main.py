@@ -437,10 +437,11 @@ def create_app(data_dir: Path | None = None, gateway_factory=None, *, seed_syste
                 raise HTTPException(400, "当前任务不可恢复或不在所选范围内。")
         settings = {"source_mode": body.source_mode, "paper_ids": body.paper_ids, "collection_id": body.collection_id, "library_scope": body.library_scope}
         run_id, timestamp = uid(), now()
+        user_metadata = {"retrieval_scope": {"source_mode": body.source_mode, "paper_ids": sorted(set(scope))}}
         try:
             with store.connect() as db:
                 db.execute("INSERT INTO runs(id,conversation_id,session_hash,request_id,status,settings,error,output_message_id,created_at,updated_at,task_type) VALUES (?,?,?,?,?,?,?,?,?,?,?)", (run_id, conversation_id, value.fingerprint, body.request_id, "pending", encode(settings), None, None, timestamp, timestamp, body.task_type))
-                db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?)", (uid(), conversation_id, "user", text, "{}", timestamp))
+                db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?)", (uid(), conversation_id, "user", text, encode(user_metadata), timestamp))
                 db.execute("UPDATE conversations SET settings=?,updated_at=? WHERE id=?", (encode(settings), timestamp, conversation_id))
         except sqlite3.IntegrityError:
             raise HTTPException(409, "这段对话已有任务正在运行，请等待或停止后重试。")

@@ -11,6 +11,7 @@ from research.prompt_security import guarded_system_prompt, untrusted_document_b
 
 from .provider import DeepSeekGateway, DeepSeekModelClient, ModelRequestError, public_error
 from .report_stream import stream_report
+from .retrieval_query import retrieval_query
 from .schemas import AnswerReview
 from .storage import Store, now
 from .tools import ResearchTools
@@ -42,11 +43,11 @@ SYSTEM_PROMPT = guarded_system_prompt("""
 18. 先用 get_document_profile 确认标题、文档类型与范围。讲义按概念和应用设计验证实验，不虚构论文创新点或实验设置。展示标题与历史回答冲突时重新读原文。
 19. 读到的关键语句尚无可引用编号时，使用 locate_evidence_quote 定位；没有编号的论文事实必须标为待核对。
 20. plan_experiment 默认 light 规划，按需读取目标相关片段；只有用户明确要求深度复现时使用 depth=deep。工具失败后的背景建议不能宣称请求的计划或报告已经生成。
+21. 检索返回 fields 时，结合当前引文逐项确认取值。not_reported 对应原文说明未报告，unconfirmed 对应当前引文未确认。短追问仅在当前论文范围使用上文指代，切换资料后重新定位。
 """)
 
 
-async def history(store: Store, gateway, conversation_id: str, emit) -> list[Message]:
-    rows = store.messages(conversation_id)[:-1]  # Current user turn is added once below.
+async def history(store: Store, gateway, conversation_id: str, rows, emit) -> list[Message]:
     memory = store.one("SELECT * FROM conversation_memory WHERE conversation_id=?", (conversation_id,))
     summary = ""
     if memory:
@@ -99,18 +100,17 @@ async def review_answer(answer: str, tools: ResearchTools, mode: str, emit) -> t
 
 async def _run_agent(store: Store, gateway, conversation_id: str, question: str, mode: str, paper_ids: list[str], emit, cancel_event: asyncio.Event, *, tools=None) -> tuple[str, dict]:
     tools = tools or ResearchTools(store, gateway, paper_ids, emit)
-    previous = await history(store, gateway, conversation_id, emit)
+    history_rows = store.messages(conversation_id)[:-1]  # Current user turn is added once below.
+    previous = await history(store, gateway, conversation_id, history_rows, emit)
     initial = None
     if mode != "general" and paper_ids and not re.fullmatch(r"[你好您好谢谢早上好晚上好\s!！。,.]+|(?i:hi|hello|thanks)[! .]*", question.strip()):
         retrieval_step = {"name": "initial_search", "tool_call_id": "initial-search", "title": "检索当前范围中的相关原文"}
         emit("tool_start", retrieval_step)
-        query = question
-        if len(question) < 40:
-            previous_questions = [str(m.content) for m in previous if m.role.value == "user"]
-            if previous_questions:
-                query = previous_questions[-1][-700:] + "\n" + question
+        query = retrieval_query(question, history_rows, paper_ids)
         try:
             initial = await tools.search(query[:1500])
+            if query != question and not initial["sources"]:
+                initial = await tools.search(question[:1500])
         except ValueError:
             notice = "初次检索未能完整取得原文，可以缩小搜索范围或按章节补读。"
             initial = {"sources": list(tools.sources.values()), "notice": notice}

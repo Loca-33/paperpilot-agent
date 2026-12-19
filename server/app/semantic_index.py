@@ -44,11 +44,12 @@ def index_pending(store, paper_id="", *, encoder=None, stop_event=None):
                 _status["state"] = "idle"
                 return index_status(store, paper_id)
             batch = pending[start:start + 8]
-            vectors = encoder.encode([row["text"] for row, _ in batch])
+            vectors = encoder.encode_chunks([row["text"] for row, _ in batch])
             with store.connect() as db:
-                for (row, digest), vector in zip(batch, vectors):
+                for (row, digest), passages in zip(batch, vectors, strict=True):
                     # Upload/deletion can occur while the background encoder runs.
-                    db.execute("INSERT INTO semantic_vectors(chunk_id,model_version,text_hash,vector) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM chunks WHERE id=?) ON CONFLICT(chunk_id,model_version) DO UPDATE SET text_hash=excluded.text_hash,vector=excluded.vector", (row["id"], semantic.MODEL_VERSION, digest, vector.astype("float32").tobytes(), row["id"]))
+                    # One versioned row contains all passage vectors for this chunk.
+                    db.execute("INSERT INTO semantic_vectors(chunk_id,model_version,text_hash,vector) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM chunks WHERE id=? AND text=?) ON CONFLICT(chunk_id,model_version) DO UPDATE SET text_hash=excluded.text_hash,vector=excluded.vector", (row["id"], semantic.MODEL_VERSION, digest, passages.astype("float32").tobytes(), row["id"], row["text"]))
             _status["processed"] += len(batch)
         _status["state"] = "ready"
     except Exception:
@@ -69,19 +70,28 @@ def semantic_scores(store, rows, query):
             if ids:
                 entries = store.rows("SELECT chunk_id,text_hash,vector FROM semantic_vectors WHERE model_version=? AND chunk_id IN (" + ",".join("?" for _ in ids) + ")", (semantic.MODEL_VERSION, *ids))
                 known.update({r["chunk_id"]: r for r in entries})
-        selected = []
-        vectors = []
+        selected, groups, offsets = [], [], []
+        vector_count = 0
+        row_bytes = semantic.VECTOR_DIMENSION * np.dtype(np.float32).itemsize
         for row in rows:
             item = known.get(row["id"])
-            if item and item["text_hash"] == hashlib.sha256(row["text"].encode()).hexdigest():
-                vector = np.frombuffer(item["vector"], dtype=np.float32)
-                if len(vector) == 384 and np.isfinite(vector).all():
-                    selected.append(row["id"]); vectors.append(vector)
-        if not vectors:
+            if not item or item["text_hash"] != hashlib.sha256(row["text"].encode()).hexdigest():
+                continue
+            blob = item["vector"]
+            if not blob or len(blob) % row_bytes:
+                continue
+            passages = np.frombuffer(blob, dtype=np.float32).reshape(-1, semantic.VECTOR_DIMENSION)
+            if np.isfinite(passages).all():
+                selected.append(row["id"])
+                groups.append(passages)
+                offsets.append(vector_count)
+                vector_count += len(passages)
+        if not groups:
             return {}, {"available": False, "notice": "当前范围的语义索引正在准备，暂使用关键词检索。"}
         query_embedding = semantic.query_vector(query, str(semantic.model_directory()))
-        scores = np.asarray(vectors) @ query_embedding
-        return {key: float(score) for key, score in zip(selected, scores)}, {"available": True, "model": semantic.MODEL_VERSION, "indexed_chunks": len(vectors), "scope_chunks": len(rows), "notice": "本地多语言语义匹配已启用。" if len(vectors) == len(rows) else f"部分语义索引已就绪（{len(vectors)}/{len(rows)}），其余片段仍使用关键词检索。"}
+        passage_scores = np.concatenate(groups) @ query_embedding
+        scores = np.maximum.reduceat(passage_scores, offsets)
+        return {key: float(score) for key, score in zip(selected, scores)}, {"available": True, "model": semantic.MODEL_VERSION, "indexed_chunks": len(selected), "scope_chunks": len(rows), "notice": "本地多语言语义匹配已启用。" if len(selected) == len(rows) else f"部分语义索引已就绪（{len(selected)}/{len(rows)}），其余片段仍使用关键词检索。"}
     except Exception:
         return {}, {"available": False, "notice": "语义服务暂不可用，已降级为关键词检索。"}
 

@@ -79,6 +79,11 @@ def split_page_texts(text: str) -> dict[int, str]:
     return pages
 
 
+def strip_page_markers(text: str) -> str:
+    """Remove structural page labels from text used for retrieval scoring."""
+    return _PAGE_PATTERN.sub("\n", text).strip()
+
+
 def detect_section_heading(line: str) -> str | None:
     """Map a likely section-heading line to a canonical section name."""
 
@@ -183,7 +188,7 @@ def build_paper_chunks(
     return chunks
 
 
-def _qa_window_spans(
+def readable_window_spans(
     text: str,
     max_characters: int,
     overlap_characters: int,
@@ -255,7 +260,7 @@ def build_qa_chunks(
     qa_chunks: list[PaperChunk] = []
     for source in source_chunks:
         page_matches = list(_PAGE_PATTERN.finditer(source.text))
-        for start, end in _qa_window_spans(
+        for start, end in readable_window_spans(
             source.text,
             max_characters=max_chunk_characters,
             overlap_characters=overlap_characters,
